@@ -164,7 +164,7 @@ export class AnnotatorView {
       pr.placeholder = ai ? "auto — AI names what you click" : "what to look for (fish, coral…)";
       $("#sam-info").innerHTML = assist.available
         ? `<span class="pill">${esc(assist.info.model || "SAM")} · ${esc(assist.info.device || "")}</span>${ai ? `<span class="pill" title="Frames you click are sent to OpenAI to name the object. Type a word to keep frames local.">✦ AI naming · ${esc(ai)}</span>` : `<span class="pill">manual prompt</span>`}`
-        : `<span class="pill err">${esc(assist.info?.detail || "SAM worker offline")}</span>`;
+        : `<span class="sam-off" title="${esc(assist.info?.detail || "SAM worker offline")}">Unavailable</span>`;
       const what = s.prompt ? ` “${s.prompt}”${s.described ? " ✦AI" : ""}` : "";
       const STAGE = { starting: "Starting…", describing: "Asking AI what this is…", finding: s.detail ? `${s.detail[0].toUpperCase()}${s.detail.slice(1)}${/^trying/.test(s.detail) ? "…" : ""}` : `SAM is finding${what || " it"}…`,
         uploading: `Sending the video to the GPU… ${Math.round(100 * (s.pct || 0))}% (only the first time)` };
