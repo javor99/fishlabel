@@ -1,0 +1,8 @@
+# runtime
+fastapi
+uvicorn[standard]
+python-multipart
+httpx            # FastAPI's test client
+
+# development / tests
+pytest

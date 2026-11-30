@@ -1,0 +1,128 @@
+from fastapi import APIRouter, BackgroundTasks, Depends, Request
+from fastapi.responses import FileResponse, Response
+from pydantic import BaseModel, Field
+
+from ..container import Container
+from ..domain.models import Box, Label
+
+router = APIRouter()
+
+
+def container(request: Request) -> Container:
+    return request.app.state.container
+
+
+class ProgressBody(BaseModel):
+    frame: int | None = Field(default=None, ge=0)
+
+
+class RenameBody(BaseModel):
+    name: str = Field(min_length=1)
+
+
+# ---- videos
+@router.post("/api/videos")
+async def upload(request: Request, bg: BackgroundTasks, name: str = "video", c: Container = Depends(container)):
+    """Raw-body upload: the browser streams the File, so large videos never sit in memory."""
+    video = await c.video_service.ingest(name, request.stream())
+    bg.add_task(c.video_service.process, video.id)
+    return {"id": video.id}
+
+
+@router.get("/api/videos")
+def list_videos(c: Container = Depends(container)):
+    return [s.to_dict() for s in c.video_service.list_summaries()]
+
+
+@router.get("/api/videos/{vid}")
+def get_video(vid: str, c: Container = Depends(container)):
+    return c.video_service.get(vid).to_dict()
+
+
+@router.patch("/api/videos/{vid}")
+def rename(vid: str, body: RenameBody, c: Container = Depends(container)):
+    return c.video_service.rename(vid, body.name).to_dict()
+
+
+@router.patch("/api/videos/{vid}/progress")
+def progress(vid: str, body: ProgressBody, c: Container = Depends(container)):
+    """Remember the last frame / open time so the user can continue from any browser."""
+    v = c.video_service.touch_progress(vid, body.frame)
+    return {"last_frame": v.last_frame, "last_opened": v.last_opened}
+
+
+@router.get("/api/activity")
+def activity(limit: int = 40, c: Container = Depends(container)):
+    return c.activity.recent(max(1, min(limit, 200)))
+
+
+@router.delete("/api/videos/{vid}")
+def delete(vid: str, c: Container = Depends(container)):
+    c.video_service.delete(vid)
+    return {"ok": True}
+
+
+@router.get("/media/{vid}/video.mp4")
+def media_video(vid: str, c: Container = Depends(container)):
+    return FileResponse(c.video_service.media_path(vid, "video"), media_type="video/mp4")  # Range supported
+
+
+@router.get("/media/{vid}/thumb.jpg")
+def media_thumb(vid: str, c: Container = Depends(container)):
+    return FileResponse(c.video_service.media_path(vid, "thumb"), media_type="image/jpeg",
+                        headers={"Cache-Control": "max-age=3600"})
+
+
+# ---- annotations & labels
+@router.get("/api/videos/{vid}/annotations")
+def get_annotations(vid: str, c: Container = Depends(container)):
+    return [b.model_dump(exclude_none=True) for b in c.annotation_service.get(vid)]
+
+
+@router.put("/api/videos/{vid}/annotations")
+def put_annotations(vid: str, boxes: list[Box], c: Container = Depends(container)):
+    return {"ok": True, "n": c.annotation_service.replace(vid, boxes)}
+
+
+@router.get("/api/labels")
+def get_labels(c: Container = Depends(container)):
+    return c.label_service.list()
+
+
+class LabelNameBody(BaseModel):
+    name: str = Field(min_length=1)
+
+
+class LabelRenameBody(BaseModel):
+    old: str = Field(min_length=1)
+    new: str = Field(min_length=1)
+
+
+@router.get("/api/labels/usage")
+def labels_usage(c: Container = Depends(container)):
+    """{species: {boxes, videos}} so the UI can say what deleting a species will remove."""
+    return c.label_service.usage()
+
+
+@router.post("/api/labels/delete")
+def labels_delete(body: LabelNameBody, c: Container = Depends(container)):
+    """Delete a species and every box of that species in every video."""
+    return c.label_service.delete(body.name)
+
+
+@router.post("/api/labels/rename")
+def labels_rename(body: LabelRenameBody, c: Container = Depends(container)):
+    return c.label_service.rename(body.old, body.new)
+
+
+@router.put("/api/labels")
+def put_labels(labels: list[Label], c: Container = Depends(container)):
+    return c.label_service.replace(labels)
+
+
+# ---- export
+@router.get("/api/videos/{vid}/export.{fmt}")
+def export(vid: str, fmt: str, c: Container = Depends(container)):
+    r = c.export_service.export(vid, fmt)
+    return Response(r.content, media_type=r.media_type,
+                    headers={"Content-Disposition": f'attachment; filename="{r.filename}"'})
