@@ -51,10 +51,12 @@ class AnnotationService:
 
 
     # ---- species cascades (labels are global, boxes live in every video)
-    def label_usage(self) -> dict:
-        """{species: {"boxes": n, "videos": m}} across all videos."""
+    def label_usage(self, video_ids: set | None = None) -> dict:
+        """{species: {"boxes": n, "videos": m}} across all videos (or only `video_ids`)."""
         usage: dict = {}
         for v in self.videos.list():
+            if video_ids is not None and v.id not in video_ids:
+                continue
             frames: dict = {}
             for b in self.annotations.get(v.id):
                 u = usage.setdefault(b.label, {"boxes": 0, "videos": 0, "seconds": 0.0})
@@ -108,8 +110,8 @@ class LabelService:
         self.labels.replace(labels)
         return self.labels.list()
 
-    def usage(self) -> dict:
-        return self.annotations.label_usage() if self.annotations else {}
+    def usage(self, video_ids: set | None = None) -> dict:
+        return self.annotations.label_usage(video_ids) if self.annotations else {}
 
     def delete(self, name: str) -> dict:
         """Remove the species from the list AND all of its boxes from every video."""

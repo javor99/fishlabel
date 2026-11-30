@@ -200,13 +200,13 @@ def test_only_admins_manage_accounts_and_species(app):
 
 def test_members_change_only_their_own_videos(app, sample_video):
     """A member can rename or delete only their own videos; admins can change any.
-    How: One member uploads a video. A second member's rename and delete get 403, while the owner and an admin succeed.
+    How: One member uploads a video. A second member cannot even see it, so rename and delete get 404 (not 403, which would confirm it exists), while the owner and an admin succeed.
     """
     from .conftest import upload_and_wait   # noqa: F401  (conftest's helper expects a TestClient; do it by hand)
     a, _ = login(app, P.A1); b, _ = login(app, P.A2); admin, _ = login(app, P.IVOR)
     vid = a.post("/api/videos?name=mine.avi", content=sample_video.read_bytes()).json()["id"]
-    assert b.patch(f"/api/videos/{vid}", json={"name": "stolen"}).status_code == 403
-    assert b.delete(f"/api/videos/{vid}").status_code == 403
+    assert b.patch(f"/api/videos/{vid}", json={"name": "stolen"}).status_code == 404
+    assert b.delete(f"/api/videos/{vid}").status_code == 404
     assert a.patch(f"/api/videos/{vid}", json={"name": "renamed"}).status_code == 200
     assert admin.patch(f"/api/videos/{vid}", json={"name": "admin-renamed"}).status_code == 200
     assert a.delete(f"/api/videos/{vid}").status_code == 200

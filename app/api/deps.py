@@ -4,7 +4,7 @@ from __future__ import annotations
 from fastapi import Depends, Request
 
 from ..container import Container
-from ..domain.errors import AuthRequired, Forbidden
+from ..domain.errors import AuthRequired, Forbidden, NotFound
 from ..domain.models import Actor, Role
 from ..services.context import set_actor
 
@@ -36,6 +36,16 @@ async def get_actor(request: Request, c: Container = Depends(container)) -> Acto
         raise AuthRequired("Please sign in")
     set_actor(actor)
     return actor
+
+
+def own_video(request: Request, actor: Actor = Depends(get_actor), c: Container = Depends(container)) -> None:
+    """Router-wide guard: any route with a {vid} (or a {sid} scan id) is reachable only by that video's owner or an admin.
+    One place, so a route added later cannot forget it. Others get a plain 404 (we don't confirm the video exists)."""
+    vid, sid = request.path_params.get("vid"), request.path_params.get("sid")
+    if sid:
+        vid = c.similar_service.get(sid).video_id
+    if vid and not c.video_service.can_access(c.video_service.get(vid), actor):
+        raise NotFound(f"video {vid} not found")        # word for word what an unknown id says
 
 
 def require_admin(actor: Actor = Depends(get_actor)) -> Actor:

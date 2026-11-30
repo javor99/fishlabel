@@ -22,13 +22,15 @@ def test_full_flow(client, sample_video):
     assert client.get(f"/api/videos/{v['id']}").status_code == 404
 
 
-def test_validation_and_errors(client):
+def test_validation_and_errors(client, sample_video):
     """Unknown videos give 404 and invalid annotation bodies give 422.
     How: Calls the API with a made-up video id (get and export) and with a negative frame number, and checks the status codes.
     """
     assert client.get("/api/videos/nope").status_code == 404
     assert client.get("/api/videos/nope/export.csv").status_code == 404
-    assert client.put("/api/videos/nope/annotations", json=[{"frame": -1}]).status_code == 422
+    assert client.put("/api/videos/nope/annotations", json=[]).status_code == 404                  # unknown video: 404 first
+    vid = upload_and_wait(client, sample_video)["id"]
+    assert client.put(f"/api/videos/{vid}/annotations", json=[{"frame": -1}]).status_code == 422
 
 
 def test_labels_roundtrip(client):

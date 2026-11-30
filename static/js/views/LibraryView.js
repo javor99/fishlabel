@@ -169,7 +169,7 @@ export class LibraryView {
         ${v.editing_by ? `<span class="badge-edit${v.editing_me ? " me" : ""}">✎ ${v.editing_me ? "You are" : `${esc(v.editing_by)} is`} editing</span>` : ""}
         ${ready ? `<img src="${this.api.thumbUrl(v.id)}" alt="" loading="lazy"><span class="dur">${dur(v.duration)}</span>${v.last_opened ? `<div class="where"><i style="width:${pct}%"></i></div>` : ""}`
           : v.status === "processing" ? `<div class="state shimmer"><span class="procbox"><span class="spin"></span>Processing… <b>${Math.round(v.progress || 0)}%</b><i class="procbar"><u style="width:${v.progress || 0}%"></u></i></span></div>` : `<div class="state" style="color:var(--danger)">Processing failed</div>`}</a>
-      <div class="bd"><div class="nm" title="${esc(v.name)}">${esc(v.name)}</div>
+      <div class="bd"><div class="nm" title="${esc(v.name)}">${esc(v.name)}</div>${v.owner ? `<div class="byline">by ${esc(v.owner)}</div>` : ""}
         ${ready ? `<div class="meta"><span class="pill">${v.width}×${v.height}</span><span class="pill">${v.fps.toFixed(0)} fps</span><span class="pill">${fmtSpan(v.labelled_seconds)} labelled</span>${v.auto_seconds ? `<span class="pill" style="color:var(--violet)" title="tracked by SAM">✦ ${fmtSpan(v.auto_seconds)}</span>` : ""}</div>${this.#chips(v)}` : ""}
         ${v.status === "error" ? `<div class="pill err" title="${esc(v.error)}">${esc((v.error || "").slice(0, 70))}</div>` : ""}
         <div class="row">${ready ? `<a href="#/v/${v.id}" style="flex:1;display:flex"><button class="primary" style="flex:1">${v.n_boxes ? "Continue" : "Annotate"}</button></a>` : ""}

@@ -24,7 +24,8 @@ class ActivityLog:
                 return
         self.repo.add(ActivityEvent(kind, video_id, video_name, detail, now, actor=who))
 
-    def recent(self, limit: int = 30) -> list[dict]:
+    def recent(self, limit: int = 30, actor: str | None = None) -> list[dict]:
+        """`actor` limits it to that person's own events (None = everyone's)."""
         existing = {v.id for v in self.videos.list()}
         return [{"id": e.id, "ts": e.ts, "kind": e.kind, "video_id": e.video_id, "video_name": e.video_name,
-                 "detail": e.detail, "actor": e.actor, "video_exists": e.video_id in existing} for e in self.repo.recent(limit)]
+                 "detail": e.detail, "actor": e.actor, "video_exists": e.video_id in existing} for e in self.repo.recent(limit, actor)]

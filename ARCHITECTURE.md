@@ -73,6 +73,13 @@ Password-only sign in: each account has its own unique password, so the password
   their own uploads). `Settings.auth_enabled=False` (tests, `FISHLABEL_AUTH=0`) runs as a local admin.
 - Accounts are managed in the UI (Team dialog) or `python -m app.manage`.
 
+## Separate libraries (stage 11)
+Not a team: every member has their own library. `api/deps.py::own_video` is a **router-wide** dependency: any route with a
+`{vid}` (or `{sid}` scan id) is reachable only by that video's owner (`videos.created_by`) or an admin, otherwise the same
+404 an unknown id gets (existence is not confirmed). Listing, history (`activity.actor`) and species usage are filtered the same
+way. Admins see everything (with an owner name on cards); videos without an owner (pre-accounts) are admin-only. The species
+list itself is still shared; renaming/deleting a species is admin-only.
+
 ## Several people at once (stage 8)
 Designed for ~5 simultaneous users on a few accounts, one uvicorn process (in-memory state such as running SAM jobs lives there).
 - **One editor per video.** `LockService` + `video_locks` table. The browser takes the lock when it opens a video, heartbeats

@@ -178,9 +178,13 @@ class SqliteActivityRepository(ActivityRepository):
                           (video_id, kind, actor)).fetchone()
         return self._row(r) if r else None
 
-    def recent(self, limit: int) -> list[ActivityEvent]:
+    def recent(self, limit: int, actor: Optional[str] = None) -> list[ActivityEvent]:
         with self.db.connect() as c:
-            return [self._row(r) for r in c.execute("SELECT * FROM activity ORDER BY ts DESC, id DESC LIMIT ?", (limit,))]
+            if actor is None:
+                rows = c.execute("SELECT * FROM activity ORDER BY ts DESC, id DESC LIMIT ?", (limit,))
+            else:
+                rows = c.execute("SELECT * FROM activity WHERE actor=? ORDER BY ts DESC, id DESC LIMIT ?", (actor, limit))
+            return [self._row(r) for r in rows]
 
 
 class SqliteScanRepository(ScanRepository):

@@ -29,6 +29,11 @@ Other settings: `FISHLABEL_AUTH=0` (disable login, local use only), `FISHLABEL_S
 ## Deploying
 See [DEPLOY.md](DEPLOY.md) (Docker + automatic HTTPS, systemd, backups, GPU worker connection).
 
+## Separate libraries
+Each account has its own library: you only see, open and edit videos you uploaded, and History and species counts cover only your
+work. Several people may share one account (they share its library; the edit lock keeps them from overwriting each other).
+Admins can see and open everything.
+
 ## Working together
 Up to ~5 people can use it at once. Only one person edits a given video at a time; anyone else who opens it gets a read-only
 view (with a banner saying who is editing) and it unlocks when the editor leaves. An abandoned lock frees itself after

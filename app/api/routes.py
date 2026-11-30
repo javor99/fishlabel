@@ -8,9 +8,10 @@ from pydantic import BaseModel, Field
 from ..container import Container
 from ..domain.errors import Forbidden, Locked, TooLarge
 from ..domain.models import Actor, Box, Label
-from .deps import container, get_actor, require_admin
+from .deps import container, get_actor, own_video, require_admin
 
-router = APIRouter(dependencies=[Depends(get_actor)])        # everything below needs a signed-in user
+# everything below needs a signed-in user, and anything about one video needs that video's owner (or an admin)
+router = APIRouter(dependencies=[Depends(get_actor), Depends(own_video)])
 
 
 class ProgressBody(BaseModel):
@@ -36,9 +37,12 @@ async def upload(request: Request, name: str = "video", actor: Actor = Depends(g
 @router.get("/api/videos")
 def list_videos(actor: Actor = Depends(get_actor), c: Container = Depends(container)):
     locks = c.lock_service.active()
+    owners = {u.id: u.name for u in c.auth_service.list_users()} if actor.is_admin else {}
     out = []
-    for s in c.video_service.list_summaries():
+    for s in c.video_service.list_summaries(actor):
         d, lock = s.to_dict(), locks.get(s.video.id)
+        if actor.is_admin:
+            d["owner"] = owners.get(s.video.created_by)                 # admins see whose video it is
         d["editing_by"] = lock.user_name if lock else None             # who has it open for editing right now
         d["editing_me"] = c.lock_service.is_mine(lock, actor.session_id)
         out.append(d)
@@ -114,8 +118,9 @@ def progress(vid: str, body: ProgressBody, c: Container = Depends(container)):
 
 
 @router.get("/api/activity")
-def activity(limit: int = 40, c: Container = Depends(container)):
-    return c.activity.recent(max(1, min(limit, 200)))
+def activity(limit: int = 40, actor: Actor = Depends(get_actor), c: Container = Depends(container)):
+    """Your own history (admins see everyone's)."""
+    return c.activity.recent(max(1, min(limit, 200)), None if actor.is_admin else actor.name)
 
 
 @router.delete("/api/videos/{vid}")
@@ -167,9 +172,10 @@ class LabelRenameBody(BaseModel):
 
 
 @router.get("/api/labels/usage")
-def labels_usage(c: Container = Depends(container)):
-    """{species: {boxes, videos}} so the UI can say what deleting a species will remove."""
-    return c.label_service.usage()
+def labels_usage(actor: Actor = Depends(get_actor), c: Container = Depends(container)):
+    """{species: {boxes, videos}} so the UI can say what deleting a species will remove (counted over your videos)."""
+    ids = None if actor.is_admin else {s.video.id for s in c.video_service.list_summaries(actor)}
+    return c.label_service.usage(ids)
 
 
 @router.post("/api/labels/delete")

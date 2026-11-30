@@ -35,9 +35,9 @@ BOX = [{"id": 1, "frame": 0, "track": 1, "label": "Fish", "x": 5, "y": 5, "w": 4
 # ------------------------------------------------------------------ one editor at a time
 def test_only_one_editor_and_everyone_else_is_read_only(app, sample_video):
     """Only one person at a time can edit a video, and others can only read.
-    How: User A takes the lock. User B gets 423 naming A, and saving without a token or with a wrong token is 423. B can still read annotations and media. A saves fine.
+    How: Two people share one account (two logins). The first takes the lock; the second gets 423 naming the holder, and saving without a token or with a wrong token is 423. B can still read annotations and media. A saves fine.
     """
-    a, _ = login(app, P.A1); b, _ = login(app, P.A2)
+    a, _ = login(app, P.A1); b, _ = login(app, P.A1)
     vid = upload(a, sample_video)
     ra, ha = lock(a, vid)
     assert ra.status_code == 200 and ra.json()["heartbeat_s"] == 15
@@ -76,7 +76,7 @@ def test_release_lets_the_next_person_in(app, sample_video):
     """Releasing the lock lets someone else in, and a wrong token cannot release it.
     How: A wrong-token release is ignored, B is still blocked, then A releases with the real token and B succeeds.
     """
-    a, _ = login(app, P.A1); b, _ = login(app, P.A2)
+    a, _ = login(app, P.A1); b, _ = login(app, P.A1)
     vid = upload(a, sample_video)
     _, ha = lock(a, vid)
     assert a.delete(f"/api/videos/{vid}/lock", headers={"X-Lock-Token": "wrong"}).status_code == 200  # wrong token: ignored
@@ -90,7 +90,7 @@ def test_abandoned_lock_expires_and_the_old_editor_cannot_overwrite(app, sample_
     How: Fake clock: a heartbeat keeps the lock; after 60 s of silence B takes it and saves. A's later save gets 423, B's data survives and A's heartbeat reports the lock is lost.
     """
     clock = Clock(); app.state.container.lock_service.clock = clock
-    a, _ = login(app, P.A1); b, _ = login(app, P.A2)
+    a, _ = login(app, P.A1); b, _ = login(app, P.A1)
     vid = upload(a, sample_video)
     _, ha = lock(a, vid)
     clock.t += 30; assert a.put(f"/api/videos/{vid}/lock", headers=ha).status_code == 200            # heartbeat keeps it
@@ -100,7 +100,7 @@ def test_abandoned_lock_expires_and_the_old_editor_cannot_overwrite(app, sample_
     assert rb.status_code == 200
     assert b.put(f"/api/videos/{vid}/annotations", json=BOX, headers=hb).status_code == 200
     stale = a.put(f"/api/videos/{vid}/annotations", json=[], headers=ha)                               # A wakes up with old data
-    assert stale.status_code == 423 and stale.json()["holder"] == "Anemo 2"
+    assert stale.status_code == 423 and stale.json()["holder"] == "Anemo 1"
     assert len(b.get(f"/api/videos/{vid}/annotations").json()) == 1                                    # B's work survived
     assert a.put(f"/api/videos/{vid}/lock", headers=ha).status_code == 423                             # A's editor learns it lost the lock
 
@@ -121,7 +121,7 @@ def test_admin_can_force_unlock_and_members_cannot(app, sample_video):
     """Only an admin can take the lock away from an editor.
     How: A member's force call is 403. After the admin forces it, A's token no longer works and B can lock.
     """
-    a, _ = login(app, P.A1); b, _ = login(app, P.A2); admin, _ = login(app, P.IVOR)
+    a, _ = login(app, P.A1); b, _ = login(app, P.A1); admin, _ = login(app, P.IVOR)
     vid = upload(a, sample_video)
     _, ha = lock(a, vid)
     assert b.post(f"/api/videos/{vid}/lock/force").status_code == 403
@@ -134,7 +134,7 @@ def test_library_shows_who_is_editing(app, sample_video):
     """The library list shows who is currently editing each video.
     How: After A locks, checks editing_by and editing_me for A and for B, and the lock endpoint's answer.
     """
-    a, _ = login(app, P.A1); b, _ = login(app, P.A2)
+    a, _ = login(app, P.A1); b, _ = login(app, P.A1)
     vid = upload(a, sample_video); lock(a, vid)
     row = lambda c: next(v for v in c.get("/api/videos").json() if v["id"] == vid)
     assert row(a)["editing_by"] == "Anemo 1" and row(a)["editing_me"] is True
@@ -159,22 +159,22 @@ def test_bulk_changes_wait_for_editors(app, sample_video):
 # ------------------------------------------------------------------ per-user state and attribution
 def test_everyone_has_their_own_continue_where_you_left_off(app, sample_video):
     """Each user has their own last-viewed frame for a video.
-    How: Two users patch different frames and each must read back their own, both through the video and the list. A third user who never opened it sees 0.
+    How: The owner and the admin (who can see everything) patch different frames on one video and each reads back their own, both through the video and the list. A second login on the owner's account shares the owner's place; the admin has never opened another video, so it shows 0.
     """
-    a, _ = login(app, P.A1); b, _ = login(app, P.A2)
+    a, _ = login(app, P.A1); b, _ = login(app, P.IVOR)
     vid = upload(a, sample_video)
     a.patch(f"/api/videos/{vid}/progress", json={"frame": 20}); b.patch(f"/api/videos/{vid}/progress", json={"frame": 45})
     assert a.get(f"/api/videos/{vid}").json()["last_frame"] == 20 and b.get(f"/api/videos/{vid}").json()["last_frame"] == 45
     row = lambda c: next(v for v in c.get("/api/videos").json() if v["id"] == vid)
     assert row(a)["last_frame"] == 20 and row(b)["last_frame"] == 45
-    c3, _ = login(app, P.IVOR); assert row(c3)["last_frame"] == 0 and row(c3)["last_opened"] is None   # never opened it
+    a2, _ = login(app, P.A1); assert row(a2)["last_frame"] == 20                                       # same person on another browser
 
 
 def test_boxes_and_history_say_who_did_what(app, sample_video):
     """Boxes and History record who made them.
-    How: A saves a box, B saves it plus another. The first box must keep A's name, the second gets B's, and History shows separate 'annotated' rows per person plus the upload.
+    How: The owner saves a box, then the admin saves it plus another. The first box keeps the owner's name, the second gets the admin's. The admin's History has separate 'annotated' rows per person; the owner's History shows only their own actions.
     """
-    a, _ = login(app, P.A1); b, _ = login(app, P.A2)
+    a, _ = login(app, P.A1); b, _ = login(app, P.IVOR)
     vid = upload(a, sample_video)
     _, ha = lock(a, vid)
     a.put(f"/api/videos/{vid}/annotations", json=BOX, headers=ha)
@@ -183,10 +183,12 @@ def test_boxes_and_history_say_who_did_what(app, sample_video):
     two = BOX + [{"id": 2, "frame": 5, "track": 2, "label": "Fish", "x": 9, "y": 9, "w": 20, "h": 20}]
     b.put(f"/api/videos/{vid}/annotations", json=two, headers=hb)                                      # echoes no "by" for box 1
     boxes = {x["id"]: x.get("by") for x in b.get(f"/api/videos/{vid}/annotations").json()}
-    assert boxes == {1: "Anemo 1", 2: "Anemo 2"}                                                       # first author is kept
-    events = [(e["kind"], e["actor"]) for e in a.get("/api/activity").json() if e["kind"] == "annotated"]
-    assert ("annotated", "Anemo 1") in events and ("annotated", "Anemo 2") in events                   # separate rows per person
-    assert ("uploaded", "Anemo 1") in [(e["kind"], e["actor"]) for e in a.get("/api/activity").json()]
+    assert boxes == {1: "Anemo 1", 2: "Ivor"}                                                          # first author is kept
+    admin_view = [(e["kind"], e["actor"]) for e in b.get("/api/activity").json()]
+    assert ("annotated", "Anemo 1") in admin_view and ("annotated", "Ivor") in admin_view              # separate rows per person
+    assert ("uploaded", "Anemo 1") in admin_view
+    owner_view = [(e["kind"], e["actor"]) for e in a.get("/api/activity").json()]
+    assert ("uploaded", "Anemo 1") in owner_view and all(actor == "Anemo 1" for _, actor in owner_view)   # members see only their own
 
 
 # ------------------------------------------------------------------ uploads and background jobs

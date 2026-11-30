@@ -19,6 +19,9 @@ not catch a deleted panel or a broken template. Never point tests at the real `d
 `FISHLABEL_E2E_PASSWORD` and a server started with `FISHLABEL_ADMIN_PASSWORD`. Never put real passwords in git or tests.
 
 ## Multi-user rules
+- **Ownership:** members reach only their own videos. The guard is `own_video` on the router; new per-video routes must use a
+  `{vid}`/`{sid}` path parameter so they are covered automatically. Never return another person's data from a list endpoint
+  (filter with `can_access`).
 - Saving annotations needs the edit lock (`X-Lock-Token`); never add a write path that bypasses `LockService`.
 - Per-user state (progress) goes through `current_actor()` (`services/context.py`); `auth_enabled=False` means no actor.
 - Heavy background work goes through `JobQueue`, not raw threads or `BackgroundTasks`.

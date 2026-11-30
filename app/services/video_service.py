@@ -30,6 +30,11 @@ class VideoService:
         v.progress = round(self._progress.get(v.id, 0.0), 1)
         return v
 
+    @staticmethod
+    def can_access(v: Video, actor) -> bool:
+        """Everyone has their own library: members reach only their own uploads; admins reach everything."""
+        return actor is None or actor.is_admin or v.created_by == actor.user_id
+
     def for_user(self, v: Video, progress: dict | None = None) -> Video:
         """Show *this user's* place in the video (everyone has their own 'continue where you left off')."""
         a = current_actor()
@@ -41,11 +46,14 @@ class VideoService:
                 v.last_frame, v.last_opened = 0, None
         return v
 
-    def list_summaries(self) -> list[VideoSummary]:
+    def list_summaries(self, actor=None) -> list[VideoSummary]:
+        """`actor` limits the result to the videos that person may see (None = everything)."""
         out = []
         a = current_actor()
         progress = self.videos.get_progress(a.user_id) if a else None
         for v in self.videos.list():
+            if not self.can_access(v, actor):
+                continue
             v.progress = round(self._progress.get(v.id, 0.0), 1)
             self.for_user(v, progress)
             boxes = self.annotations.get(v.id)
