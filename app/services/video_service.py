@@ -35,6 +35,11 @@ class VideoService:
         """Everyone has their own library: members reach only their own uploads; admins reach everything."""
         return actor is None or actor.is_admin or v.created_by == actor.user_id
 
+    def owned_ids(self, actor) -> set:
+        """Videos this person owns (admins also own the old ones from before accounts existed): the scope of species renames/deletes."""
+        return {v.id for v in self.videos.list()
+                if v.created_by == actor.user_id or (v.created_by is None and actor.is_admin)}
+
     def for_user(self, v: Video, progress: dict | None = None) -> Video:
         """Show *this user's* place in the video (everyone has their own 'continue where you left off')."""
         a = current_actor()

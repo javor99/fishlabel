@@ -85,7 +85,7 @@ def test_an_unknown_video_and_someone_elses_look_identical(app, sample_video):
 
 def test_history_and_species_stats_are_personal(app, sample_video):
     """History and species usage only cover your own work.
-    How: Anemo 1 and Anemo 2 each upload and save a box. Each sees only their own upload in History and a species count of 1; the admin sees both.
+    How: Anemo 1 and Anemo 2 each upload and save a box. Each sees only their own upload in History and a species count of 1; the admin's History shows both, while the admin's species counts cover only the admin's own videos (none).
     """
     a, _ = login(app, P.A1); b, _ = login(app, P.A2); admin, _ = login(app, P.IVOR)
     for c in (a, b):
@@ -95,7 +95,7 @@ def test_history_and_species_stats_are_personal(app, sample_video):
         assert {e["actor"] for e in c.get("/api/activity").json()} == {name}
         assert c.get("/api/labels/usage").json()["Fish"]["videos"] == 1
     assert {e["actor"] for e in admin.get("/api/activity").json()} >= {"Anemo 1", "Anemo 2"}
-    assert admin.get("/api/labels/usage").json()["Fish"]["videos"] == 2
+    assert admin.get("/api/labels/usage").json() == {}                                                 # the admin owns no videos here
 
 
 def test_videos_without_an_owner_are_admin_only(app, sample_video):
@@ -129,3 +129,63 @@ def test_members_cannot_use_the_shared_species_list_to_peek(app, sample_video):
     vid = upload(a, sample_video); _, h = lock(a, vid)
     a.put(f"/api/videos/{vid}/annotations", json=BOX, headers=h)
     assert b.get("/api/labels/usage").json() == {}
+
+
+# ------------------------------------------------------------------ everybody manages their own species
+def test_every_account_has_its_own_species_list(app, sample_video):
+    """Species lists are per account, and each person can change theirs freely.
+    How: Anemo 1 adds Tuna, removes Ray and renames Shark. Anemo 2 and the admin still have the original list, untouched.
+    """
+    a, _ = login(app, P.A1); b, _ = login(app, P.A2); admin, _ = login(app, P.IVOR)
+    names = lambda c: [l["name"] for l in c.get("/api/labels").json()]
+    original = names(b)
+    assert "Shark" in original and "Ray" in original
+    mine = [{"name": n, "color": "#123456"} for n in original if n != "Ray"] + [{"name": "Tuna", "color": "#abcdef"}]
+    assert a.put("/api/labels", json=mine).status_code == 200
+    assert a.post("/api/labels/rename", json={"old": "Shark", "new": "Hammerhead"}).status_code == 200
+    assert "Tuna" in names(a) and "Ray" not in names(a) and "Hammerhead" in names(a) and "Shark" not in names(a)
+    assert names(b) == original and names(admin) == original
+
+
+def test_deleting_a_species_only_removes_your_own_boxes(app, sample_video):
+    """Deleting or renaming a species changes only your own videos.
+    How: Anemo 1 and Anemo 2 each label a box "Fish". Anemo 1 renames it to 'Tuna' and then deletes 'Tuna'. Anemo 2's video, box and species list are unchanged.
+    """
+    a, _ = login(app, P.A1); b, _ = login(app, P.A2)
+    va, vb = upload(a, sample_video, "a.avi"), upload(b, sample_video, "b.avi")
+    for c, vid in ((a, va), (b, vb)):
+        _, h = lock(c, vid); c.put(f"/api/videos/{vid}/annotations", json=BOX, headers=h); c.delete(f"/api/videos/{vid}/lock", headers=h)
+    for c in (a, b):
+        c.put("/api/labels", json=[{"name": "Fish", "color": "#fff"}])
+    r = a.post("/api/labels/rename", json={"old": "Fish", "new": "Tuna"}).json()
+    assert r["renamed_boxes"] == 1 and [l["name"] for l in r["labels"]] == ["Tuna"]
+    assert [x["label"] for x in a.get(f"/api/videos/{va}/annotations").json()] == ["Tuna"]
+    assert [x["label"] for x in b.get(f"/api/videos/{vb}/annotations").json()] == ["Fish"]             # untouched
+    d = a.post("/api/labels/delete", json={"name": "Tuna"}).json()
+    assert d["removed_boxes"] == 1 and d["videos"] == 1 and d["labels"] == []
+    assert a.get(f"/api/videos/{va}/annotations").json() == []
+    assert len(b.get(f"/api/videos/{vb}/annotations").json()) == 1 and [l["name"] for l in b.get("/api/labels").json()] == ["Fish"]
+
+
+def test_an_emptied_species_list_stays_empty_and_new_accounts_start_from_the_defaults(app):
+    """A list you emptied stays empty; a new account starts with the defaults.
+    How: Anemo 1 saves an empty list and reads it back empty twice (it must not re-seed). A newly created account sees the default species.
+    """
+    a, _ = login(app, P.A1)
+    assert a.put("/api/labels", json=[]).status_code == 200
+    assert a.get("/api/labels").json() == [] and a.get("/api/labels").json() == []
+    app.state.container.auth_service.create_user("Newbie", P.A3)
+    n, _ = login(app, P.A3)
+    assert len(n.get("/api/labels").json()) >= 5
+
+
+def test_export_uses_the_owners_species_order(app, sample_video):
+    """CSV/class lists in an export follow the video owner's species list.
+    How: Anemo 1 moves 'Wrasse' to the top of their list and exports YOLO classes; the admin exports the same video and gets the same order.
+    """
+    a, _ = login(app, P.A1); admin, _ = login(app, P.IVOR)
+    vid = upload(a, sample_video)
+    names = [l["name"] for l in a.get("/api/labels").json()]
+    a.put("/api/labels", json=[{"name": n, "color": "#fff"} for n in ["Wrasse"] + [x for x in names if x != "Wrasse"]])
+    ra, rb = a.get(f"/api/videos/{vid}/export.yolo"), admin.get(f"/api/videos/{vid}/export.yolo")
+    assert ra.status_code == 200 and ra.content == rb.content

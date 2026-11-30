@@ -77,8 +77,8 @@ Password-only sign in: each account has its own unique password, so the password
 Not a team: every member has their own library. `api/deps.py::own_video` is a **router-wide** dependency: any route with a
 `{vid}` (or `{sid}` scan id) is reachable only by that video's owner (`videos.created_by`) or an admin, otherwise the same
 404 an unknown id gets (existence is not confirmed). Listing, history (`activity.actor`) and species usage are filtered the same
-way. Admins see everything (with an owner name on cards); videos without an owner (pre-accounts) are admin-only. The species
-list itself is still shared; renaming/deleting a species is admin-only.
+way. Admins see everything (with an owner name on cards); videos without an owner (pre-accounts) are admin-only. **Species lists are per account** (`species` table, seeded once from the original list); anyone may add, recolour, remove, rename
+or delete their own, and rename/delete cascade only over the videos they own (`VideoService.owned_ids`).
 
 ## Several people at once (stage 8)
 Designed for ~5 simultaneous users on a few accounts, one uvicorn process (in-memory state such as running SAM jobs lives there).

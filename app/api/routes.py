@@ -91,9 +91,10 @@ def lock_force(vid: str, _: Actor = Depends(require_admin), c: Container = Depen
     return {"ok": True}
 
 
-def _block_if_others_editing(c: Container, actor: Actor, vid: str | None = None) -> None:
-    """Bulk changes (delete a video, rename/delete a species everywhere) must not pull the rug from under an editor."""
-    others = [l for l in c.lock_service.held_by_others(actor.session_id) if vid is None or l.video_id == vid]
+def _block_if_others_editing(c: Container, actor: Actor, vid: str | None = None, scope: set | None = None) -> None:
+    """Bulk changes (delete a video, rename/delete a species) must not pull the rug from under an editor of an affected video."""
+    others = [l for l in c.lock_service.held_by_others(actor.session_id)
+              if (vid is None or l.video_id == vid) and (scope is None or l.video_id in scope)]
     if others:
         raise Locked(f"{others[0].user_name} is editing right now - try again when they've finished", others[0].user_name)
 
@@ -158,8 +159,9 @@ def put_annotations(vid: str, boxes: list[Box], actor: Actor = Depends(get_actor
 
 
 @router.get("/api/labels")
-def get_labels(c: Container = Depends(container)):
-    return c.label_service.list()
+def get_labels(actor: Actor = Depends(get_actor), c: Container = Depends(container)):
+    """Your own species list."""
+    return c.label_service.list(actor.user_id)
 
 
 class LabelNameBody(BaseModel):
@@ -173,32 +175,29 @@ class LabelRenameBody(BaseModel):
 
 @router.get("/api/labels/usage")
 def labels_usage(actor: Actor = Depends(get_actor), c: Container = Depends(container)):
-    """{species: {boxes, videos}} so the UI can say what deleting a species will remove (counted over your videos)."""
-    ids = None if actor.is_admin else {s.video.id for s in c.video_service.list_summaries(actor)}
-    return c.label_service.usage(ids)
+    """{species: {boxes, videos, seconds}} over YOUR videos, so the UI can say what deleting a species will remove."""
+    return c.label_service.usage(c.video_service.owned_ids(actor))
 
 
 @router.post("/api/labels/delete")
-def labels_delete(body: LabelNameBody, actor: Actor = Depends(require_admin), c: Container = Depends(container)):
-    """Delete a species and every box of that species in every video."""
-    _block_if_others_editing(c, actor)
-    return c.label_service.delete(body.name)
+def labels_delete(body: LabelNameBody, actor: Actor = Depends(get_actor), c: Container = Depends(container)):
+    """Delete one of your species and every box of it in your own videos."""
+    scope = c.video_service.owned_ids(actor)
+    _block_if_others_editing(c, actor, scope=scope)
+    return c.label_service.delete(body.name, actor.user_id, scope)
 
 
 @router.post("/api/labels/rename")
-def labels_rename(body: LabelRenameBody, actor: Actor = Depends(require_admin), c: Container = Depends(container)):
-    _block_if_others_editing(c, actor)
-    return c.label_service.rename(body.old, body.new)
+def labels_rename(body: LabelRenameBody, actor: Actor = Depends(get_actor), c: Container = Depends(container)):
+    scope = c.video_service.owned_ids(actor)
+    _block_if_others_editing(c, actor, scope=scope)
+    return c.label_service.rename(body.old, body.new, actor.user_id, scope)
 
 
 @router.put("/api/labels")
 def put_labels(labels: list[Label], actor: Actor = Depends(get_actor), c: Container = Depends(container)):
-    """Anyone may add, recolour and reorder species; removing one (which orphans its boxes) is an admin action."""
-    if not actor.is_admin:
-        keep = {l.name for l in labels}
-        if any(l.name not in keep for l in c.label_service.list()):
-            raise Forbidden("Only an admin can remove species")
-    return c.label_service.replace(labels)
+    """Add, recolour, reorder or remove species in your own list."""
+    return c.label_service.replace(labels, actor.user_id)
 
 
 # ---- export

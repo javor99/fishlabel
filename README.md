@@ -32,7 +32,8 @@ See [DEPLOY.md](DEPLOY.md) (Docker + automatic HTTPS, systemd, backups, GPU work
 ## Separate libraries
 Each account has its own library: you only see, open and edit videos you uploaded, and History and species counts cover only your
 work. Several people may share one account (they share its library; the edit lock keeps them from overwriting each other).
-Admins can see and open everything.
+Admins can see and open everything. Species lists are personal too: everyone can add, remove, rename and delete their own species
+(a delete or rename touches only their own videos).
 
 ## Working together
 Up to ~5 people can use it at once. Only one person edits a given video at a time; anyone else who opens it gets a read-only

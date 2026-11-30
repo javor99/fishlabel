@@ -26,7 +26,7 @@ class ExportService:
         if video.fps is None:
             raise InvalidInput("video is not ready")
         boxes = sorted(self.annotations.get(video_id), key=lambda b: (b.frame, b.track))
-        names = [l.name for l in self.labels.list()]
+        names = [l.name for l in self.labels.list(video.created_by)]     # the video owner's species order
         names += [n for n in dict.fromkeys(b.label for b in boxes) if n not in names]  # keep deleted-but-used labels
         safe = "".join(c if c.isalnum() or c in "-_" else "_" for c in video.name)
         if self.activity:

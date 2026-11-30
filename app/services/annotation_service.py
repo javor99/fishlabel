@@ -69,11 +69,13 @@ class AnnotationService:
                 usage[label]["seconds"] = round(usage[label]["seconds"] + len(fs) / (v.fps or 25.0), 2)
         return usage
 
-    def remove_label(self, name: str) -> dict:
-        """Delete every box of this species from every video."""
+    def remove_label(self, name: str, video_ids: set | None = None) -> dict:
+        """Delete every box of this species from the given videos (default: every video)."""
         removed = affected = 0
         seconds = 0.0
         for v in self.videos.list():
+            if video_ids is not None and v.id not in video_ids:
+                continue
             boxes = self.annotations.get(v.id)
             keep = [b for b in boxes if b.label != name]
             if len(keep) != len(boxes):
@@ -87,10 +89,12 @@ class AnnotationService:
                     self.activity.record("annotated", v.id, v.name, {"removed": len(gone), "removed_seconds": round(secs, 2)}, coalesce=True)
         return {"removed_boxes": removed, "removed_seconds": round(seconds, 2), "videos": affected}
 
-    def rename_label(self, old: str, new: str) -> dict:
-        """Rename a species in every video (so no video keeps the old name)."""
+    def rename_label(self, old: str, new: str, video_ids: set | None = None) -> dict:
+        """Rename a species in the given videos (default: every video)."""
         changed = 0
         for v in self.videos.list():
+            if video_ids is not None and v.id not in video_ids:
+                continue
             boxes = self.annotations.get(v.id)
             n = sum(1 for b in boxes if b.label == old)
             if n:
@@ -100,35 +104,38 @@ class AnnotationService:
 
 
 class LabelService:
+    """Species lists. Every account has its own (`owner` = user id); renaming or deleting one only touches that
+    person's own videos (`video_ids`), never anyone else's."""
+
     def __init__(self, labels: LabelRepository, annotations: "AnnotationService | None" = None):
         self.labels, self.annotations = labels, annotations
 
-    def list(self) -> list[Label]:
-        return self.labels.list()
+    def list(self, owner: str | None = None) -> list[Label]:
+        return self.labels.list(owner)
 
-    def replace(self, labels: list[Label]) -> list[Label]:
-        self.labels.replace(labels)
-        return self.labels.list()
+    def replace(self, labels: list[Label], owner: str | None = None) -> list[Label]:
+        self.labels.replace(labels, owner)
+        return self.labels.list(owner)
 
     def usage(self, video_ids: set | None = None) -> dict:
         return self.annotations.label_usage(video_ids) if self.annotations else {}
 
-    def delete(self, name: str) -> dict:
-        """Remove the species from the list AND all of its boxes from every video."""
-        self.labels.replace([l for l in self.labels.list() if l.name != name])
-        result = self.annotations.remove_label(name) if self.annotations else {"removed_boxes": 0, "videos": 0}
-        return {**result, "labels": [l.model_dump() for l in self.labels.list()]}
+    def delete(self, name: str, owner: str | None = None, video_ids: set | None = None) -> dict:
+        """Remove the species from the list AND all of its boxes from the given videos."""
+        self.labels.replace([l for l in self.labels.list(owner) if l.name != name], owner)
+        result = self.annotations.remove_label(name, video_ids) if self.annotations else {"removed_boxes": 0, "videos": 0}
+        return {**result, "labels": [l.model_dump() for l in self.labels.list(owner)]}
 
-    def rename(self, old: str, new: str) -> dict:
+    def rename(self, old: str, new: str, owner: str | None = None, video_ids: set | None = None) -> dict:
         new = new.strip()
         if not new:
             raise InvalidInput("species name cannot be empty")
-        current = self.labels.list()
+        current = self.labels.list(owner)
         if old != new:
             if any(l.name == new for l in current):                       # renaming onto an existing species merges them
                 updated = [l for l in current if l.name != old]
             else:
                 updated = [l.model_copy(update={"name": new}) if l.name == old else l for l in current]
-            self.labels.replace(updated)
-        result = self.annotations.rename_label(old, new) if self.annotations and old != new else {"renamed_boxes": 0}
-        return {**result, "labels": [l.model_dump() for l in self.labels.list()]}
+            self.labels.replace(updated, owner)
+        result = self.annotations.rename_label(old, new, video_ids) if self.annotations and old != new else {"renamed_boxes": 0}
+        return {**result, "labels": [l.model_dump() for l in self.labels.list(owner)]}

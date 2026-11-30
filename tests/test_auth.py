@@ -184,18 +184,19 @@ def test_parallel_logins_and_requests_do_not_error(app):
 
 
 # ------------------------------------------------------------------ roles
-def test_only_admins_manage_accounts_and_species(app):
-    """Only admins can manage accounts and delete or rename species; members may only add species.
-    How: Calls five admin endpoints as a member (403) and as an admin (not 403). A member can add a species but not remove one.
+def test_only_admins_manage_accounts(app):
+    """Account management and the activity overview are admin-only; species are not.
+    How: Calls three admin endpoints as a member (403) and as an admin (not 403). Species endpoints (add, remove, rename, delete) work for a member.
     """
     member, _ = login(app, P.A1); admin, _ = login(app, P.IVOR)
     for call in (lambda c: c.get("/api/admin/users"), lambda c: c.post("/api/admin/users", json={"name": "x", "password": "abcd"}),
-                 lambda c: c.get("/api/admin/overview"), lambda c: c.post("/api/labels/delete", json={"name": "Shark"}),
-                 lambda c: c.post("/api/labels/rename", json={"old": "Shark", "new": "S"})):
+                 lambda c: c.get("/api/admin/overview")):
         assert call(member).status_code == 403 and call(admin).status_code != 403
-    names = [l["name"] for l in admin.get("/api/labels").json()]
-    assert member.put("/api/labels", json=[{"name": n, "color": "#fff"} for n in names + ["Tuna"]]).status_code == 200     # may add
-    assert member.put("/api/labels", json=[{"name": n, "color": "#fff"} for n in names[:-1]]).status_code == 403            # may not remove
+    names = [l["name"] for l in member.get("/api/labels").json()]
+    assert member.put("/api/labels", json=[{"name": n, "color": "#fff"} for n in names + ["Tuna"]]).status_code == 200      # add
+    assert member.put("/api/labels", json=[{"name": n, "color": "#fff"} for n in names[:-1]]).status_code == 200             # remove
+    assert member.post("/api/labels/rename", json={"old": "Shark", "new": "Hammerhead"}).status_code == 200
+    assert member.post("/api/labels/delete", json={"name": "Ray"}).status_code == 200
 
 
 def test_members_change_only_their_own_videos(app, sample_video):

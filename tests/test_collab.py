@@ -143,17 +143,19 @@ def test_library_shows_who_is_editing(app, sample_video):
 
 
 def test_bulk_changes_wait_for_editors(app, sample_video):
-    """Species rename or delete and video delete are refused while someone is editing.
-    How: With A holding the lock the admin gets 423 for all three. After A releases they succeed.
+    """Species rename/delete and video delete are refused while someone is editing an affected video.
+    How: The owner's first login holds the lock. The owner's second login (a shared account) gets 423 for species rename, species delete and video delete; the admin gets 423 for the video delete but may rename their own species freely (it cannot touch the owner's video). After the lock is released everything succeeds.
     """
-    a, _ = login(app, P.A1); admin, _ = login(app, P.IVOR)
+    a, _ = login(app, P.A1); a2, _ = login(app, P.A1); admin, _ = login(app, P.IVOR)
     vid = upload(a, sample_video); _, ha = lock(a, vid)
-    assert admin.post("/api/labels/rename", json={"old": "Fish", "new": "Fishy"}).status_code == 423
-    assert admin.post("/api/labels/delete", json={"name": "Fish"}).status_code == 423
-    assert admin.delete(f"/api/videos/{vid}").status_code == 423                                       # can't delete under an editor
+    assert a2.post("/api/labels/rename", json={"old": "Fish (unidentified)", "new": "Fishy"}).status_code == 423
+    assert a2.post("/api/labels/delete", json={"name": "Shark"}).status_code == 423
+    assert a2.delete(f"/api/videos/{vid}").status_code == 423                                          # can't delete under an editor
+    assert admin.delete(f"/api/videos/{vid}").status_code == 423
+    assert admin.post("/api/labels/rename", json={"old": "Shark", "new": "Hammerhead"}).status_code == 200   # their own list, other videos
     a.delete(f"/api/videos/{vid}/lock", headers=ha)
-    assert admin.post("/api/labels/rename", json={"old": "Fish", "new": "Fishy"}).status_code == 200
-    assert admin.delete(f"/api/videos/{vid}").status_code == 200
+    assert a2.post("/api/labels/rename", json={"old": "Fish (unidentified)", "new": "Fishy"}).status_code == 200
+    assert a2.delete(f"/api/videos/{vid}").status_code == 200
 
 
 # ------------------------------------------------------------------ per-user state and attribution

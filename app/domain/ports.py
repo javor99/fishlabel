@@ -39,10 +39,12 @@ class AnnotationRepository(ABC):
 
 
 class LabelRepository(ABC):
+    """Species lists are per owner (every account has its own). owner=None is the original shared list, used as the
+    starting point for accounts that have not customised theirs yet and for videos that have no owner."""
     @abstractmethod
-    def list(self) -> list[Label]: ...
+    def list(self, owner: Optional[str] = None) -> list[Label]: ...
     @abstractmethod
-    def replace(self, labels: list[Label]) -> None: ...
+    def replace(self, labels: list[Label], owner: Optional[str] = None) -> None: ...
 
 
 class MediaStorage(ABC):

@@ -32,6 +32,9 @@ class Database:
                   fps REAL, width INT, height INT, frames INT, duration REAL, created REAL, updated REAL);
                 CREATE TABLE IF NOT EXISTS labels(
                   id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE, color TEXT, pos INT);
+                CREATE TABLE IF NOT EXISTS species(
+                  owner TEXT, name TEXT, color TEXT, pos INT, PRIMARY KEY(owner, name));
+                CREATE TABLE IF NOT EXISTS species_seeded(owner TEXT PRIMARY KEY);
                 CREATE TABLE IF NOT EXISTS annotations(video_id TEXT PRIMARY KEY, data TEXT);
                 CREATE TABLE IF NOT EXISTS scans(id TEXT PRIMARY KEY, video_id TEXT, created REAL, state TEXT, data TEXT);
                 CREATE TABLE IF NOT EXISTS activity(
@@ -141,15 +144,31 @@ class SqliteLabelRepository(LabelRepository):
                 c.executemany("INSERT INTO labels(name,color,pos) VALUES(?,?,?)",
                               [(n, col, i) for i, (n, col) in enumerate(DEFAULT_LABELS)])
 
-    def list(self) -> list[Label]:
-        with self.db.connect() as c:
-            return [Label(name=r["name"], color=r["color"]) for r in c.execute("SELECT * FROM labels ORDER BY pos,id")]
+    @staticmethod
+    def _labels(rows) -> list[Label]:
+        return [Label(name=r["name"], color=r["color"]) for r in rows]
 
-    def replace(self, labels: list[Label]) -> None:
+    def list(self, owner: Optional[str] = None) -> list[Label]:
         with self.db.connect() as c:
-            c.execute("DELETE FROM labels")
-            c.executemany("INSERT OR IGNORE INTO labels(name,color,pos) VALUES(?,?,?)",
-                          [(l.name.strip(), l.color, i) for i, l in enumerate(labels)])
+            if owner is None:
+                return self._labels(c.execute("SELECT * FROM labels ORDER BY pos,id"))
+            if not c.execute("SELECT 1 FROM species_seeded WHERE owner=?", (owner,)).fetchone():
+                # first visit: start from the original list, then it is theirs to change freely
+                c.execute("INSERT OR IGNORE INTO species(owner,name,color,pos) SELECT ?,name,color,pos FROM labels", (owner,))
+                c.execute("INSERT OR IGNORE INTO species_seeded(owner) VALUES(?)", (owner,))
+            return self._labels(c.execute("SELECT * FROM species WHERE owner=? ORDER BY pos,name", (owner,)))
+
+    def replace(self, labels: list[Label], owner: Optional[str] = None) -> None:
+        with self.db.connect() as c:
+            if owner is None:
+                c.execute("DELETE FROM labels")
+                c.executemany("INSERT OR IGNORE INTO labels(name,color,pos) VALUES(?,?,?)",
+                              [(l.name.strip(), l.color, i) for i, l in enumerate(labels)])
+                return
+            c.execute("DELETE FROM species WHERE owner=?", (owner,))
+            c.executemany("INSERT OR IGNORE INTO species(owner,name,color,pos) VALUES(?,?,?,?)",
+                          [(owner, l.name.strip(), l.color, i) for i, l in enumerate(labels)])
+            c.execute("INSERT OR IGNORE INTO species_seeded(owner) VALUES(?)", (owner,))
 
 
 class SqliteActivityRepository(ActivityRepository):
