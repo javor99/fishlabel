@@ -25,17 +25,14 @@ export class SelectionPanel {
     const it = this.commands.selected, c = this.commands;
     if (!it) { this.el.innerHTML = `<h3>Selected</h3><div class="dim" style="font-size:12px">Click a box to select it, or drag on the video to draw a new one with the highlighted label.</div>
       ${this.similar ? `<div class="hint" style="margin-top:8px">🔎 <b>Find similar</b> appears here once a box is selected: it scans the whole video for scenes that look like that animal.</div>` : ""}`; return; }
-    const known = this.labels.has(it.label);
-    this.el.innerHTML = `<h3>Selected · track #${it.track}${it.ghost ? " (interpolated)" : ""}</h3>
-      <div class="field"><label>Label</label><select id="sl">${this.labels.labels.map(l => `<option ${l.name === it.label ? "selected" : ""}>${esc(l.name)}</option>`).join("")}${known ? "" : `<option selected>${esc(it.label)}</option>`}</select></div>
+    this.el.innerHTML = `<h3>Selected · ${esc(it.label)} · #${it.track}${it.ghost ? " (interpolated)" : ""}</h3>
       <div class="field"><label>Note (behaviour, confidence…)</label><input id="sn" value="${esc(it.note || "")}" ${it.ghost ? "disabled" : ""}></div>
       <div class="btnrow"><button id="sd" title="D">Copy → next frame</button>
-      <button id="se" title="E" ${it.ghost ? "disabled" : ""}>${it.end ? "✔ Track ends here" : "Track ends here"}</button>
+      <button id="se" title="E: remove this track after this frame (Ctrl+Z undoes it)">Cut track here</button>
       <button class="danger" id="sx" title="Del">Delete</button></div>${this.#finder(it)}`;
-    $("#sl", this.el).onchange = e => c.chooseLabel(e.target.value);
     $("#sn", this.el).oninput = e => { it.note = e.target.value || undefined; if (!it.note) delete it.note; this.store.touch(true); };
     $("#sd", this.el).onclick = () => c.copyToNextFrame();
-    $("#se", this.el).onclick = () => c.toggleEndOfTrack();
+    $("#se", this.el).onclick = () => c.cutTrackHere();
     $("#sx", this.el).onclick = () => c.deleteSelected(false);
     const find = $("#sfind", this.el), sel = $("#sint", this.el);
     if (find) {

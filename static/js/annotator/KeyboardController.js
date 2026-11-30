@@ -17,7 +17,7 @@ export class KeyboardController {
       [e => e.key === "Delete" || e.key === "Backspace", e => this.c.deleteSelected(e.shiftKey)],
       [e => e.key.toLowerCase() === "d", () => this.c.copyToNextFrame()],
       [e => e.key.toLowerCase() === "c", () => this.c.copyFromPrevious()],
-      [e => e.key.toLowerCase() === "e", () => this.c.toggleEndOfTrack()],
+      [e => e.key.toLowerCase() === "e", () => this.c.cutTrackHere()],
       [e => e.key === "?", () => this.onHelp()],
       [e => e.key.toLowerCase() === "l", () => this.onLanes()],
       [e => e.key === "Escape", () => { this.c.assist?.cancel(); this.c.selection.clear(); }],

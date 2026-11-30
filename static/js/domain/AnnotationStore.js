@@ -62,7 +62,16 @@ export class AnnotationStore extends Emitter {
     return before - this.boxes.length;
   }
   setLabel(box, label) { this.transaction(() => { for (const b of this.boxes) if (b.track === box.track) b.label = label; }); }
-  toggleEnd(box) { if (box.ghost) return; this.transaction(() => { box.end = box.end ? undefined : true; if (!box.end) delete box.end; }); }
+  /** Cut the track here: delete this track's boxes AFTER `box`'s frame. An interpolated (ghost) box is first made real so
+   *  the track still reaches this frame. Returns how many boxes were removed (0 = nothing came after). One undo step. */
+  cutAfter(box) {
+    if (!box || !this.boxes.some(b => b.track === box.track && b.frame > box.frame)) return 0;
+    return this.transaction(() => {
+      const at = this.materialize(box), before = this.boxes.length;
+      this.boxes = this.boxes.filter(b => !(b.track === at.track && b.frame > at.frame));
+      return before - this.boxes.length;
+    }) ?? 0;
+  }
   renameLabels(map) { this.transaction(() => this.boxes.forEach(b => { if (map[b.label]) b.label = map[b.label]; })); }
   copyToFrame(box, frame) { return this.transaction(() => this.#insert(frame, box, box.label, box.track)); }
   copyFromPrevious(frame) {

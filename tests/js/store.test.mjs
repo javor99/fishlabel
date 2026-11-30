@@ -19,7 +19,7 @@ test("interpolates between keyframes of the same track", () => {
 // How: Marks the first box as the end and checks no box is found at frame 2.
 test("end-of-track stops interpolation", () => {
   const s = mk(); const a = s.create(0, R(0), "Ray"); s.copyToFrame({ ...a, ...R(10) }, 4);
-  s.toggleEnd(s.index.boxesAt(0)[0]);
+  s.index.boxesAt(0)[0].end = true; s.touch();                 // SAM marks track ends this way
   assert.equal(s.find(a.track, 2), null);
 });
 
@@ -54,7 +54,7 @@ test("bake creates every in-between box; copyFromPrevious skips ended tracks", (
   const s = mk(); const a = s.create(0, R(0), "Ray"); s.copyToFrame({ ...a, ...R(40) }, 4);
   const g = s.bakePreview(); assert.equal(g.length, 3); s.bake(g); assert.equal(s.boxes.length, 5);
   assert.equal(s.copyFromPrevious(5), 1);
-  s.toggleEnd(s.index.boxesAt(5)[0]); assert.equal(s.copyFromPrevious(6), 0);   // ended track is not carried over
+  s.index.boxesAt(5)[0].end = true; s.touch(); assert.equal(s.copyFromPrevious(6), 0);   // ended track is not carried over
 });
 
 // What: Renaming labels works and saved coordinates are rounded to 2 decimals.
@@ -118,4 +118,34 @@ test("a read-only store refuses every kind of edit", () => {
   assert.equal(s.boxes.length, 1); assert.equal(s.boxes[0].label, "Fish"); assert.equal(s.version, v);
   s.readOnly = false; s.setLabel(s.boxes[0], "Shark");
   assert.equal(s.boxes[0].label, "Shark");                              // editing works again when the lock is ours
+});
+
+
+// What: "Cut track here" deletes the rest of that track and nothing else.
+// How: Track A has keyframes at frames 0, 10 and 20, track B has one at 15. Cutting A at frame 10 leaves A at 0 and 10, keeps B, and one undo restores everything.
+test("cutAfter removes only this track's later boxes, in one undo step", () => {
+  const s = mk(); const a = s.create(0, R(0), "Ray"); s.copyToFrame({ ...a, ...R(10) }, 10); s.copyToFrame({ ...a, ...R(20) }, 20);
+  const b = s.create(15, R(5), "Shark");
+  assert.equal(s.cutAfter(s.index.boxesAt(10).find(x => x.track === a.track)), 1);
+  assert.deepEqual(s.boxes.filter(x => x.track === a.track).map(x => x.frame).sort((p, q) => p - q), [0, 10]);
+  assert.equal(s.boxes.filter(x => x.track === b.track).length, 1);
+  s.undo(); assert.equal(s.boxes.filter(x => x.track === a.track).length, 3);
+});
+
+// What: Cutting on an interpolated frame keeps that frame.
+// How: Keyframes at 0 and 10; the box at frame 4 is interpolated. Cutting there makes frame 4 real and removes frame 10, so the track now ends at frame 4.
+test("cutAfter on an interpolated frame makes it real first", () => {
+  const s = mk(); const a = s.create(0, R(0), "Ray"); s.copyToFrame({ ...a, ...R(10) }, 10);
+  const ghost = s.find(a.track, 4); assert.ok(ghost.ghost);
+  assert.equal(s.cutAfter(ghost), 1);
+  assert.deepEqual(s.boxes.map(x => x.frame).sort((p, q) => p - q), [0, 4]);
+  assert.ok(s.find(a.track, 4) && !s.find(a.track, 4).ghost && s.find(a.track, 5) === null);
+});
+
+// What: Cutting at the end of a track, or in read-only mode, changes nothing.
+// How: Cuts at the last keyframe (returns 0, no new undo step); then switches to read-only and cuts an earlier box (returns 0, boxes unchanged).
+test("cutAfter does nothing at the end of a track or when read-only", () => {
+  const s = mk(); const a = s.create(0, R(0), "Ray"); s.copyToFrame({ ...a, ...R(10) }, 10);
+  const v = s.version; assert.equal(s.cutAfter(s.index.boxesAt(10)[0]), 0); assert.equal(s.version, v);
+  s.readOnly = true; assert.equal(s.cutAfter(s.index.boxesAt(0)[0]), 0); assert.equal(s.boxes.length, 2);
 });

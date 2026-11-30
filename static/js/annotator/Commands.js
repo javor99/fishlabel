@@ -1,7 +1,8 @@
+import { fmtSpan } from "../ui/format.js";
 /** User-level actions. UI (buttons, keys) call these; they orchestrate store/player/selection. */
 export class Commands {
-  constructor({ store, player, selection, labels, viewport, assist, confirm = window.confirm, alert = window.alert }) {
-    Object.assign(this, { store, player, selection, labels, viewport, assist, confirm, alert });
+  constructor({ store, player, selection, labels, viewport, assist, confirm = window.confirm, alert = window.alert, notify = () => {} }) {
+    Object.assign(this, { store, player, selection, labels, viewport, assist, confirm, alert, notify });
   }
   get selected() { return this.selection.track == null ? null : this.store.find(this.selection.track, this.player.frame); }
 
@@ -24,7 +25,14 @@ export class Commands {
     this.store.copyToFrame(it, p.frame + 1); p.seek(p.frame + 1);
   }
   copyFromPrevious() { if (this.player.frame > 0) this.store.copyFromPrevious(this.player.frame); }
-  toggleEndOfTrack() { const it = this.selected; if (it) this.store.toggleEnd(it); }
+  /** "Cut track here": remove the selected track after the current frame (Ctrl+Z brings it back). */
+  cutTrackHere() {
+    const it = this.selected; if (!it) return;
+    const n = this.store.cutAfter(it);
+    const secs = n / this.player.fps;
+    this.notify(!n ? "Nothing after this frame to cut"
+      : `Cut the track here — removed ${secs < 0.5 ? "the rest of it" : `${fmtSpan(secs)} after this frame`} (Ctrl+Z to undo)`);
+  }
   fillInBetween() {
     const g = this.store.bakePreview();
     if (!g.length) return this.alert("Nothing to fill — no tracks with two keyframes.");

@@ -23,7 +23,7 @@ import { nearestMoment } from "../annotator/similarHelpers.js";
 const SHORTCUTS = [
   ["Space", "Play / pause"], ["← →", "Step one frame (Shift = 10)"], ["Home / End", "First / last frame"],
   ["S", "Toggle Magic click (SAM)"], ["L", "Timeline: one lane per species"], ["Esc", "Stop tracking · deselect"], ["1–9", "Pick species (relabels selection)"],
-  ["D", "Copy box to next frame"], ["C", "Copy boxes from previous frame"], ["E", "Mark end of track"],
+  ["D", "Copy box to next frame"], ["C", "Copy boxes from previous frame"], ["E", "Cut the track after this frame"],
   ["Tab", "Select next box"], ["Del", "Delete box (Shift = whole track)"], ["Ctrl Z", "Undo (Shift = redo)"],
   ["Wheel", "Zoom · right-drag or Space-drag to pan"], ["0", "Reset zoom"], ["?", "This help"],
 ];
@@ -98,7 +98,7 @@ export class AnnotatorView {
     const similar = this.similar = new SimilarSearch({ api: this.api, videoId: video.id, fps: video.fps });
     const ctx = { store, viewport, selection, labels, player, assist };
     const interaction = new InteractionController(cv, ctx);
-    const commands = new Commands({ ...ctx });
+    const commands = new Commands({ ...ctx, notify: m => Toasts.show(m, { kind: "info", ms: 3800 }) });
     this.stage = new StageRenderer({ canvas: cv, video: vidEl, interaction, similar, ...ctx });
     this.timeline = new Timeline(tl, { store, player, tip: $("#tltip"), labels });
     this.saver = new AutoSaver({ api: this.api, videoId: video.id, store, onStatus: (t, bad) => this.#status(t, bad), onLost: e => this.lock?.lost(e.holder) });
