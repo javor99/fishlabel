@@ -9,6 +9,9 @@ def lines(r):
 
 
 def test_streams_first_box_then_tracks_within_limit(tmp_path, sample_video):
+    """Click-to-track streams boxes starting at the clicked frame and stops at the time limit.
+    How: Uses a fake tracker and a 1 s limit on a 25 fps video. Expects 26 boxes (clicked frame plus 25), the right content type, max_frames sent to the tracker, and the tracker stream closed.
+    """
     t = FakeTracker()
     with make_client(tmp_path, t, max_seconds=1.0) as c:           # 25 fps video, 50 frames
         v = upload_and_wait(c, sample_video)
@@ -21,6 +24,9 @@ def test_streams_first_box_then_tracks_within_limit(tmp_path, sample_video):
 
 
 def test_tracking_stops_at_end_of_video(tmp_path, sample_video):
+    """Tracking cannot run past the last frame.
+    How: Clicks at frame 45 of 50 with a 10 s limit; the last box must be frame 49.
+    """
     with make_client(tmp_path, FakeTracker(), max_seconds=10) as c:
         v = upload_and_wait(c, sample_video)
         out = lines(c.post(f"/api/videos/{v['id']}/assist/track", json={"frame": 45, "x": 50, "y": 50}))
@@ -28,6 +34,9 @@ def test_tracking_stops_at_end_of_video(tmp_path, sample_video):
 
 
 def test_service_enforces_limit_even_if_tracker_overshoots(tmp_path, sample_video):
+    """The service enforces the time limit itself, even if the tracker ignores it.
+    How: Uses a tracker that yields 1000 boxes and checks only 26 reach the client.
+    """
     class Greedy(FakeTracker):
         def track(self, req):
             from app.domain.models import TrackedBox
@@ -39,6 +48,9 @@ def test_service_enforces_limit_even_if_tracker_overshoots(tmp_path, sample_vide
 
 
 def test_errors(tmp_path, sample_video):
+    """Bad requests and a missing worker produce the right errors.
+    How: Nothing found gives a normal 200 stream ending in a 'nothing_found' event. A click outside the video or a bad frame gives 422 and an unknown video 404. With no worker configured, status says unavailable and tracking gives 503.
+    """
     with make_client(tmp_path, FakeTracker(nothing=True)) as c:
         v = upload_and_wait(c, sample_video); url = f"/api/videos/{v['id']}/assist/track"
         r = c.post(url, json={"frame": 0, "x": 10, "y": 10})                              # nothing found: stream already open
@@ -53,12 +65,18 @@ def test_errors(tmp_path, sample_video):
 
 
 def test_status(tmp_path):
+    """The status endpoint reports the worker, limits and AI describer.
+    How: Compares the full JSON returned for a fake tracker with no describer.
+    """
     with make_client(tmp_path, FakeTracker()) as c:
         assert c.get("/api/assist/status").json() == {"available": True, "model": "fake", "device": "cpu", "detail": None, "max_seconds": 1.0,
                                                        "describer": {"enabled": False, "model": None}}
 
 
 def test_prompt_is_forwarded_and_trimmed(tmp_path, sample_video):
+    """A typed prompt is passed to the tracker with spaces removed; no prompt stays None.
+    How: Sends '  shark ' and no prompt, then checks what the tracker received.
+    """
     t = FakeTracker()
     with make_client(tmp_path, t) as c:
         v = upload_and_wait(c, sample_video)
@@ -93,6 +111,9 @@ def info_line(r):
 
 
 def test_click_without_typed_prompt_is_described_by_the_vlm_and_used_as_sam_prompt(tmp_path, sample_video):
+    """With no typed prompt, the AI names the animal and those names become the tracking prompts.
+    How: Uses a fake describer. Checks the info line, the prompts the tracker received, that a real JPEG with the click position and size was sent to the describer, and that status reports the describer.
+    """
     t, d = FakeTracker(), FakeDescriber(("brain coral", "coral"))
     with make_client(tmp_path, t, describer=d) as c:
         v = upload_and_wait(c, sample_video)
@@ -104,6 +125,9 @@ def test_click_without_typed_prompt_is_described_by_the_vlm_and_used_as_sam_prom
 
 
 def test_typed_prompt_skips_the_vlm_so_no_frame_leaves_the_machine(tmp_path, sample_video):
+    """A typed prompt means the AI is never called, so no image is sent to an outside service.
+    How: Sends a prompt and checks the fake describer got zero calls.
+    """
     t, d = FakeTracker(), FakeDescriber()
     with make_client(tmp_path, t, describer=d) as c:
         v = upload_and_wait(c, sample_video)
@@ -112,6 +136,9 @@ def test_typed_prompt_skips_the_vlm_so_no_frame_leaves_the_machine(tmp_path, sam
 
 
 def test_vlm_failure_is_reported_not_silently_replaced(tmp_path, sample_video):
+    """If the AI fails, the user sees the error and no tracking happens.
+    How: Makes the describer raise 'bad key' and checks the stream ends with an 'upstream' error event and contains no boxes.
+    """
     from app.domain.errors import UpstreamError
     with make_client(tmp_path, FakeTracker(), describer=FakeDescriber(fail=UpstreamError("OpenAI 401: bad key"))) as c:
         v = upload_and_wait(c, sample_video)
@@ -122,6 +149,9 @@ def test_vlm_failure_is_reported_not_silently_replaced(tmp_path, sample_video):
 
 
 def test_stream_starts_immediately_and_reports_real_stages_in_order(tmp_path, sample_video):
+    """The stream opens at once and reports real stages in the right order.
+    How: Reads all events and checks they start with 'starting', then 'describing', end with 'finding', and that the prompt line comes before 'finding' and before the first box.
+    """
     with make_client(tmp_path, FakeTracker(), describer=FakeDescriber(("shark",))) as c:
         v = upload_and_wait(c, sample_video)
         ev = events(c.post(f"/api/videos/{v['id']}/assist/track", json={"frame": 2, "x": 50, "y": 50}))
@@ -132,6 +162,9 @@ def test_stream_starts_immediately_and_reports_real_stages_in_order(tmp_path, sa
 
 
 def test_prepare_runs_in_background_and_reports_progress(tmp_path, sample_video):
+    """Preparing a video for the worker runs in the background, with progress, and is safe to repeat.
+    How: A slow fake reports 30/70/100%. Checks the state goes idle, preparing, ready, that calling it again is harmless, and that no worker gives 503.
+    """
     import time
 
     class Slow(FakeTracker):
@@ -157,6 +190,9 @@ def test_prepare_runs_in_background_and_reports_progress(tmp_path, sample_video)
 
 
 def test_upload_failure_is_an_error_event_not_a_hang(tmp_path, sample_video):
+    """If sending the video to the worker fails, the user gets an error instead of waiting forever.
+    How: Makes prepare() raise 'unreachable' and checks the last stream event is an 'upstream' error.
+    """
     from app.domain.errors import TrackerUnavailable
 
     class Broken(FakeTracker):
@@ -168,6 +204,9 @@ def test_upload_failure_is_an_error_event_not_a_hang(tmp_path, sample_video):
 
 
 def test_big_videos_get_a_light_same_frames_proxy(tmp_path, sample_video):
+    """Large videos get a smaller copy with exactly the same frames, and small ones are reused as they are.
+    How: Small video: same file returned. Then lowers the size limit, builds the proxy with ffmpeg and uses ffprobe to check it is 160x90 with 50 frames.
+    """
     import subprocess
     with make_client(tmp_path, FakeTracker()) as c:
         svc = c.app.state.container.video_service
@@ -182,6 +221,9 @@ def test_big_videos_get_a_light_same_frames_proxy(tmp_path, sample_video):
 
 
 def test_ai_box_reaches_the_tracker_and_tracker_notes_become_progress_events(tmp_path, sample_video):
+    """The AI's box is passed to the tracker, and tracker progress notes are shown to the user.
+    How: A fake tracker yields notes then a box. Checks the tracker got the AI box and the notes appear as detail messages in the stream.
+    """
     from app.domain.models import TrackNote, TrackedBox
 
     class Searching(FakeTracker):
@@ -200,6 +242,9 @@ def test_ai_box_reaches_the_tracker_and_tracker_notes_become_progress_events(tmp
 
 
 def test_glitchy_tracker_output_is_smoothed_before_it_reaches_the_user(tmp_path, sample_video):
+    """Glitches from the tracker are smoothed out before being sent to the browser.
+    How: Feeds boxes where three frames are 5x too tall and checks the streamed heights stay in a narrow range.
+    """
     from app.domain.models import TrackedBox
 
     class Glitchy(FakeTracker):

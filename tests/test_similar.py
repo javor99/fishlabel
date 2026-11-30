@@ -16,11 +16,17 @@ RED, BLUE, GRAY = (220, 20, 20), (20, 20, 220), (120, 120, 120)
 
 # ------------------------------------------------------------------ pure helpers
 def test_calibrate_puts_the_threshold_between_true_matches_and_noise():
+    """The calibrated threshold lies between the scores of real matches and noise.
+    How: Gives well separated positive and negative scores and checks the ordering and that confidence is not low.
+    """
     c = calibrate([.80, .82, .85, .78, .90], np.array([.30, .35, .40, .45, .50] * 12))
     assert c["t_neg"] < c["default"] < c["t_pos"] and not c["low_confidence"] and c["floor"] <= c["t_neg"]
 
 
 def test_calibrate_flags_overlap_and_tiny_references():
+    """Calibration warns when scores overlap or there is too little reference data.
+    How: Overlapping scores give low confidence with a threshold above the noise level. No positive scores give no positive threshold and low confidence.
+    """
     overlap = calibrate([.50, .55, .60, .65], [.60, .70, .75, .80] * 10)
     assert overlap["low_confidence"] and overlap["default"] > overlap["t_neg"]                  # stricter than the noise
     few = calibrate([], [.3, .4, .5])
@@ -28,6 +34,9 @@ def test_calibrate_flags_overlap_and_tiny_references():
 
 
 def test_prototype_scoring_and_leave_one_out():
+    """A candidate scores high when it looks like the references and low when it does not.
+    How: Builds prototypes from two groups of vectors. Similar vectors score above 0.95 and unrelated ones below 0.2, and leave-one-out scores of the references are all high.
+    """
     ref = {"a": normalize(np.array([[1, 0, 0], [1, .1, 0], [.9, 0, .1]])), "b": normalize(np.array([[0, 1, 0], [0, 1, .1], [.1, 1, 0]]))}
     protos = prototypes(ref)
     cand = {"a": normalize(np.array([[1, 0, 0], [0, 0, 1]])), "b": normalize(np.array([[0, 1, 0], [1, 0, 0]]))}
@@ -37,6 +46,9 @@ def test_prototype_scoring_and_leave_one_out():
 
 
 def test_iou_and_dedupe_keep_the_more_confident_duplicate():
+    """IoU (overlap) is computed correctly, and duplicate boxes keep the more confident one.
+    How: Identical boxes give 1 and distant ones 0. Of two overlapping boxes the 0.9 one survives, plus the separate one.
+    """
     assert iou([0, 0, 10, 10], [0, 0, 10, 10]) == 1 and iou([0, 0, 10, 10], [20, 20, 5, 5]) == 0
     kept = dedupe([{"box": [0, 0, 10, 10], "prob": .6}, {"box": [.5, .5, 10, 10], "prob": .9}, {"box": [50, 50, 5, 5], "prob": .3}])
     assert [round(k["prob"], 1) for k in kept] == [.9, .3]
@@ -89,6 +101,9 @@ def run(hits, **kw):
 
 
 def test_scan_finds_only_the_moments_that_look_like_the_reference_and_reports_time():
+    """A whole scan finds only the matching moments and reports times in seconds.
+    How: Fakes the video, detector and embedder (red looks like the reference, blue does not). Checks the done state, found times, score above threshold, thumbnails, and the chunks read.
+    """
     r, src = run({10.0, 12.0, 14.0, 40.0})
     snap = r.snapshot()
     assert snap["state"] == "done" and snap["error"] is None and snap["progress"]["pct"] == 100.0
@@ -100,6 +115,9 @@ def test_scan_finds_only_the_moments_that_look_like_the_reference_and_reports_ti
 
 
 def test_boxes_come_back_in_source_pixels_and_candidates_stream_incrementally():
+    """Boxes are in the source video's pixels and results can be fetched incrementally.
+    How: Checks the box numbers against the original resolution and that asking since=1 returns nothing new.
+    """
     r, _ = run({10.0})
     c = r.snapshot()["candidates"][0]
     assert c["box"] == [pytest.approx(960, abs=1), pytest.approx(432, abs=1), pytest.approx(384, abs=1), pytest.approx(324, abs=1)]
@@ -107,6 +125,9 @@ def test_boxes_come_back_in_source_pixels_and_candidates_stream_incrementally():
 
 
 def test_a_cancelled_scan_stops_and_a_failing_one_reports_the_error():
+    """A cancelled scan stops, and a failure is reported with its message.
+    How: Cancels before running (state cancelled, no results), then uses a detector that raises 'CUDA out of memory' and checks the error state and text.
+    """
     r = ScanRunner(params(), FakeDetector(), FakeEmbedder(), FakeSource({10.0}))
     r.cancel(); r.run()
     assert r.snapshot()["state"] == "cancelled" and r.snapshot()["candidates"] == []
@@ -119,12 +140,18 @@ def test_a_cancelled_scan_stops_and_a_failing_one_reports_the_error():
 
 
 def test_scan_range_limits_the_part_of_the_video_that_is_read():
+    """A scan can be limited to part of the video.
+    How: Scans 30-50 s and checks the first chunk starts at 30 and about 11 samples were read.
+    """
     _, src = run({10.0}, start_s=30.0, end_s=50.0)
     assert src.chunks[0][0] == 30.0 and sum(n for _, n in src.chunks) == 11                   # 20 s at one sample per 2 s (+1)
 
 
 # ------------------------------------------------------------------ HTTP + SAM detector
 def test_worker_scan_endpoints(tmp_path):
+    """The worker's scan HTTP endpoints work: start, poll, incremental results, delete.
+    How: Checks 404 before upload and 422 with no references, starts a scan and polls until done, checks results, the since parameter, an unknown id and delete.
+    """
     from contextlib import contextmanager
 
     @contextmanager
@@ -147,6 +174,9 @@ def test_worker_scan_endpoints(tmp_path):
 
 
 def test_sam_detect_runs_one_session_per_prompt_and_returns_normalised_boxes():
+    """SAM detection runs once per prompt and returns normalised boxes for every frame with objects.
+    How: Uses a fake predictor with 3 frames (one empty). Checks results for frames 0 and 2 only, the box values, the prompts used and that both sessions were closed.
+    """
     class T:
         class cuda:
             is_available = staticmethod(lambda: False)

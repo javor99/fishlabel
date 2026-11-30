@@ -6,6 +6,7 @@ import pytest
 
 from app.domain.models import VideoStatus
 
+from . import passwords as P
 from .test_auth import Clock, browser, login, make_app
 
 
@@ -33,7 +34,10 @@ BOX = [{"id": 1, "frame": 0, "track": 1, "label": "Fish", "x": 5, "y": 5, "w": 4
 
 # ------------------------------------------------------------------ one editor at a time
 def test_only_one_editor_and_everyone_else_is_read_only(app, sample_video):
-    a, _ = login(app, "anemo1"); b, _ = login(app, "anemo2")
+    """Only one person at a time can edit a video, and others can only read.
+    How: User A takes the lock. User B gets 423 naming A, and saving without a token or with a wrong token is 423. B can still read annotations and media. A saves fine.
+    """
+    a, _ = login(app, P.A1); b, _ = login(app, P.A2)
     vid = upload(a, sample_video)
     ra, ha = lock(a, vid)
     assert ra.status_code == 200 and ra.json()["heartbeat_s"] == 15
@@ -47,14 +51,20 @@ def test_only_one_editor_and_everyone_else_is_read_only(app, sample_video):
 
 
 def test_two_browsers_on_the_same_account_are_kept_apart(app, sample_video):
-    a1, _ = login(app, "anemo1"); a2, _ = login(app, "anemo1")                                        # same password, two people
+    """Two people using the same account cannot edit the same video together.
+    How: Two separate logins on one account: the first takes the lock, the second gets 423.
+    """
+    a1, _ = login(app, P.A1); a2, _ = login(app, P.A1)                                        # same password, two people
     vid = upload(a1, sample_video)
     assert lock(a1, vid)[0].status_code == 200
     assert lock(a2, vid)[0].status_code == 423
 
 
 def test_two_tabs_of_one_login_are_kept_apart_but_a_reload_is_not(app, sample_video):
-    a, _ = login(app, "anemo1")
+    """A second tab is blocked, but reloading the same tab keeps its lock.
+    How: Locks with tab id 'tab-1', then 'tab-2' (423), then 'tab-1' again, which must succeed with the same token.
+    """
+    a, _ = login(app, P.A1)
     vid = upload(a, sample_video)
     r1, h1 = lock(a, vid, "tab-1")
     assert lock(a, vid, "tab-2")[0].status_code == 423
@@ -63,7 +73,10 @@ def test_two_tabs_of_one_login_are_kept_apart_but_a_reload_is_not(app, sample_vi
 
 
 def test_release_lets_the_next_person_in(app, sample_video):
-    a, _ = login(app, "anemo1"); b, _ = login(app, "anemo2")
+    """Releasing the lock lets someone else in, and a wrong token cannot release it.
+    How: A wrong-token release is ignored, B is still blocked, then A releases with the real token and B succeeds.
+    """
+    a, _ = login(app, P.A1); b, _ = login(app, P.A2)
     vid = upload(a, sample_video)
     _, ha = lock(a, vid)
     assert a.delete(f"/api/videos/{vid}/lock", headers={"X-Lock-Token": "wrong"}).status_code == 200  # wrong token: ignored
@@ -73,8 +86,11 @@ def test_release_lets_the_next_person_in(app, sample_video):
 
 
 def test_abandoned_lock_expires_and_the_old_editor_cannot_overwrite(app, sample_video):
+    """An abandoned lock expires, and the old editor cannot overwrite the new editor's work.
+    How: Fake clock: a heartbeat keeps the lock; after 60 s of silence B takes it and saves. A's later save gets 423, B's data survives and A's heartbeat reports the lock is lost.
+    """
     clock = Clock(); app.state.container.lock_service.clock = clock
-    a, _ = login(app, "anemo1"); b, _ = login(app, "anemo2")
+    a, _ = login(app, P.A1); b, _ = login(app, P.A2)
     vid = upload(a, sample_video)
     _, ha = lock(a, vid)
     clock.t += 30; assert a.put(f"/api/videos/{vid}/lock", headers=ha).status_code == 200            # heartbeat keeps it
@@ -90,8 +106,11 @@ def test_abandoned_lock_expires_and_the_old_editor_cannot_overwrite(app, sample_
 
 
 def test_a_sleeping_tab_that_nobody_replaced_can_still_save(app, sample_video):
+    """An old lock can still save if nobody else took over.
+    How: Advances the clock 600 s (a throttled background tab) and saves with the same token, which must succeed.
+    """
     clock = Clock(); app.state.container.lock_service.clock = clock
-    a, _ = login(app, "anemo1")
+    a, _ = login(app, P.A1)
     vid = upload(a, sample_video)
     _, ha = lock(a, vid)
     clock.t += 600                                                                                     # hidden tab: timers were throttled
@@ -99,7 +118,10 @@ def test_a_sleeping_tab_that_nobody_replaced_can_still_save(app, sample_video):
 
 
 def test_admin_can_force_unlock_and_members_cannot(app, sample_video):
-    a, _ = login(app, "anemo1"); b, _ = login(app, "anemo2"); admin, _ = login(app, "ivor")
+    """Only an admin can take the lock away from an editor.
+    How: A member's force call is 403. After the admin forces it, A's token no longer works and B can lock.
+    """
+    a, _ = login(app, P.A1); b, _ = login(app, P.A2); admin, _ = login(app, P.IVOR)
     vid = upload(a, sample_video)
     _, ha = lock(a, vid)
     assert b.post(f"/api/videos/{vid}/lock/force").status_code == 403
@@ -109,7 +131,10 @@ def test_admin_can_force_unlock_and_members_cannot(app, sample_video):
 
 
 def test_library_shows_who_is_editing(app, sample_video):
-    a, _ = login(app, "anemo1"); b, _ = login(app, "anemo2")
+    """The library list shows who is currently editing each video.
+    How: After A locks, checks editing_by and editing_me for A and for B, and the lock endpoint's answer.
+    """
+    a, _ = login(app, P.A1); b, _ = login(app, P.A2)
     vid = upload(a, sample_video); lock(a, vid)
     row = lambda c: next(v for v in c.get("/api/videos").json() if v["id"] == vid)
     assert row(a)["editing_by"] == "Anemo 1" and row(a)["editing_me"] is True
@@ -118,7 +143,10 @@ def test_library_shows_who_is_editing(app, sample_video):
 
 
 def test_bulk_changes_wait_for_editors(app, sample_video):
-    a, _ = login(app, "anemo1"); admin, _ = login(app, "ivor")
+    """Species rename or delete and video delete are refused while someone is editing.
+    How: With A holding the lock the admin gets 423 for all three. After A releases they succeed.
+    """
+    a, _ = login(app, P.A1); admin, _ = login(app, P.IVOR)
     vid = upload(a, sample_video); _, ha = lock(a, vid)
     assert admin.post("/api/labels/rename", json={"old": "Fish", "new": "Fishy"}).status_code == 423
     assert admin.post("/api/labels/delete", json={"name": "Fish"}).status_code == 423
@@ -130,17 +158,23 @@ def test_bulk_changes_wait_for_editors(app, sample_video):
 
 # ------------------------------------------------------------------ per-user state and attribution
 def test_everyone_has_their_own_continue_where_you_left_off(app, sample_video):
-    a, _ = login(app, "anemo1"); b, _ = login(app, "anemo2")
+    """Each user has their own last-viewed frame for a video.
+    How: Two users patch different frames and each must read back their own, both through the video and the list. A third user who never opened it sees 0.
+    """
+    a, _ = login(app, P.A1); b, _ = login(app, P.A2)
     vid = upload(a, sample_video)
     a.patch(f"/api/videos/{vid}/progress", json={"frame": 20}); b.patch(f"/api/videos/{vid}/progress", json={"frame": 45})
     assert a.get(f"/api/videos/{vid}").json()["last_frame"] == 20 and b.get(f"/api/videos/{vid}").json()["last_frame"] == 45
     row = lambda c: next(v for v in c.get("/api/videos").json() if v["id"] == vid)
     assert row(a)["last_frame"] == 20 and row(b)["last_frame"] == 45
-    c3, _ = login(app, "ivor"); assert row(c3)["last_frame"] == 0 and row(c3)["last_opened"] is None   # never opened it
+    c3, _ = login(app, P.IVOR); assert row(c3)["last_frame"] == 0 and row(c3)["last_opened"] is None   # never opened it
 
 
 def test_boxes_and_history_say_who_did_what(app, sample_video):
-    a, _ = login(app, "anemo1"); b, _ = login(app, "anemo2")
+    """Boxes and History record who made them.
+    How: A saves a box, B saves it plus another. The first box must keep A's name, the second gets B's, and History shows separate 'annotated' rows per person plus the upload.
+    """
+    a, _ = login(app, P.A1); b, _ = login(app, P.A2)
     vid = upload(a, sample_video)
     _, ha = lock(a, vid)
     a.put(f"/api/videos/{vid}/annotations", json=BOX, headers=ha)
@@ -157,8 +191,11 @@ def test_boxes_and_history_say_who_did_what(app, sample_video):
 
 # ------------------------------------------------------------------ uploads and background jobs
 def test_oversized_uploads_are_refused_and_leave_nothing_behind(tmp_path, sample_video):
+    """Uploads over the size limit get 413 and leave no files.
+    How: Sets a 1000 byte limit, uploads the clip, then checks 413, an empty video list and an empty video folder.
+    """
     app = make_app(tmp_path, max_upload_bytes=1000)
-    a, _ = login(app, "anemo1")
+    a, _ = login(app, P.A1)
     r = a.post("/api/videos?name=big.avi", content=sample_video.read_bytes())
     assert r.status_code == 413
     assert a.get("/api/videos").json() == []
@@ -166,8 +203,11 @@ def test_oversized_uploads_are_refused_and_leave_nothing_behind(tmp_path, sample
 
 
 def test_interrupted_conversions_are_resumed_after_a_restart(app, sample_video):
+    """After a restart, videos stuck in 'processing' are resumed if they can be, or marked as failed.
+    How: Forces two videos into PROCESSING, leaves an original file for only one, calls resume_processing and expects one job. That video becomes READY and the other ERROR mentioning 'restart'.
+    """
     c = app.state.container; vs = c.video_service
-    a, _ = login(app, "anemo1")
+    a, _ = login(app, P.A1)
     vid = upload(a, sample_video)
     other = upload(a, sample_video, "gone.avi")
     for v, keep in ((vid, True), (other, False)):                                                      # pretend the server died mid-conversion
@@ -182,6 +222,9 @@ def test_interrupted_conversions_are_resumed_after_a_restart(app, sample_video):
 
 
 def test_job_queue_never_runs_more_than_the_limit(tmp_path):
+    """The job queue never runs more jobs at once than its limit.
+    How: Queue limit 2, eight jobs that count how many run at the same time; the peak must be exactly 2.
+    """
     from app.services.jobs import JobQueue
     q, running, peak, lk = JobQueue(2), [0], [0], threading.Lock()
 
@@ -194,6 +237,9 @@ def test_job_queue_never_runs_more_than_the_limit(tmp_path):
 
 
 def test_failing_job_does_not_kill_the_queue():
+    """An exception in one job does not stop the queue.
+    How: Runs a job that divides by zero, then a normal job, which must still run.
+    """
     from app.services.jobs import JobQueue
     q = JobQueue(1); q.submit(lambda: 1 / 0).result()
     assert q.submit(lambda: None).result() is None
@@ -201,7 +247,10 @@ def test_failing_job_does_not_kill_the_queue():
 
 # ------------------------------------------------------------------ five people at once
 def test_five_people_saving_and_browsing_at_once(app, sample_video):
-    owners = [login(app, pw)[0] for pw in ("ivor", "anemo1", "anemo1", "anemo2", "anemo2")]
+    """Five people saving and browsing in parallel lose no data.
+    How: Five threads each upload a video, lock it, save growing box lists, patch progress and call the list, activity and heartbeat endpoints. No thread may fail and each video must end up with 7 boxes.
+    """
+    owners = [login(app, pw)[0] for pw in (P.IVOR, P.A1, P.A1, P.A2, P.A2)]
     vids = [upload(c, sample_video, f"v{i}.avi") for i, c in enumerate(owners)]
     errors, lk = [], threading.Lock()
 
@@ -226,6 +275,9 @@ def test_five_people_saving_and_browsing_at_once(app, sample_video):
 
 # ------------------------------------------------------------------ live processing percentage
 def test_processing_reports_a_rising_percentage(tmp_path, sample_video):
+    """ffmpeg conversion reports progress that only goes up, between 0 and 100.
+    How: Runs the real converter with a callback and checks the values are sorted, in range and end at about 100.
+    """
     from app.infrastructure.ffmpeg import FfmpegVideoProcessor
     seen = []
     FfmpegVideoProcessor().process(sample_video, tmp_path / "v.mp4", tmp_path / "t.jpg", seen.append)
@@ -233,8 +285,11 @@ def test_processing_reports_a_rising_percentage(tmp_path, sample_video):
 
 
 def test_api_exposes_progress_while_processing_and_clears_it(app, sample_video):
+    """The API shows the live conversion percentage and clears it when done.
+    How: A finished video shows 0. Sets an in-flight value (42.46) and checks it appears rounded to 42.5 in both the video and the list responses.
+    """
     vs = app.state.container.video_service
-    a, _ = login(app, "anemo1")
+    a, _ = login(app, P.A1)
     vid = upload(a, sample_video)
     assert a.get(f"/api/videos/{vid}").json()["progress"] == 0                                         # finished: nothing in flight
     vs._progress[vid] = 42.46                                                                           # as a running conversion would

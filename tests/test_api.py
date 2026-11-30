@@ -2,6 +2,9 @@ from .conftest import upload_and_wait
 
 
 def test_full_flow(client, sample_video):
+    """The whole happy path: upload, annotate, list, export, stream and delete a video.
+    How: Uploads a generated 2 s clip, waits for processing, saves one box and reads it back, then hits all four export URLs checking status and content type. A Range request must return 206 and a delete must make the video 404.
+    """
     v = upload_and_wait(client, sample_video)
     assert v["status"] == "ready" and v["frames"] == 50 and (v["width"], v["height"]) == (320, 180)
 
@@ -20,18 +23,27 @@ def test_full_flow(client, sample_video):
 
 
 def test_validation_and_errors(client):
+    """Unknown videos give 404 and invalid annotation bodies give 422.
+    How: Calls the API with a made-up video id (get and export) and with a negative frame number, and checks the status codes.
+    """
     assert client.get("/api/videos/nope").status_code == 404
     assert client.get("/api/videos/nope/export.csv").status_code == 404
     assert client.put("/api/videos/nope/annotations", json=[{"frame": -1}]).status_code == 422
 
 
 def test_labels_roundtrip(client):
+    """The species list can be read and replaced.
+    How: Reads the default list (at least one entry), PUTs a one-item list and checks that exactly that list comes back.
+    """
     assert len(client.get("/api/labels").json()) >= 1
     r = client.put("/api/labels", json=[{"name": "Tuna", "color": "#123456"}])
     assert r.json() == [{"name": "Tuna", "color": "#123456"}]
 
 
 def test_progress_activity_and_summary(client, sample_video):
+    """Library summaries use seconds on screen, progress is clamped, and the History log is correct.
+    How: Patches the last-viewed frame (a too-large frame is clamped to the last one). Saves boxes twice in a burst, so the two saves are merged into one 'annotated' event, then exports. Checks the per-video summary (tracks, auto seconds, per-species seconds = frames / 25 fps) and the activity rows. After deleting the video, its history must still exist.
+    """
     v = upload_and_wait(client, sample_video)
     vid = v["id"]
     assert client.patch(f"/api/videos/{vid}/progress", json={"frame": 33}).json()["last_frame"] == 33
@@ -60,6 +72,9 @@ def _box(i, frame, track, label):
 
 
 def test_deleting_a_species_removes_its_boxes_from_every_video(client, sample_video):
+    """Deleting a species cascades to every video on the server.
+    How: Uploads two videos with Shark and Ray boxes, checks /labels/usage totals, deletes Shark and verifies it is gone from both videos, the label list and the usage totals. Checks the removal shows up in History and that deleting again removes 0 boxes (idempotent).
+    """
     a, b = upload_and_wait(client, sample_video)["id"], upload_and_wait(client, sample_video)["id"]
     client.put("/api/labels", json=[{"name": "Shark", "color": "#f00"}, {"name": "Ray", "color": "#00f"}])
     client.put(f"/api/videos/{a}/annotations", json=[_box(1, 0, 1, "Shark"), _box(2, 1, 1, "Shark"), _box(3, 2, 2, "Ray")])
@@ -78,6 +93,9 @@ def test_deleting_a_species_removes_its_boxes_from_every_video(client, sample_vi
 
 
 def test_renaming_a_species_updates_every_video_and_can_merge(client, sample_video):
+    """Renaming a species updates all videos, keeps its list position and colour, and renaming into an existing name merges the two.
+    How: Renames Lobster to 'Spiny lobster' and checks both videos' boxes. Then renames Crab into 'Spiny lobster' (a merge) and checks the list shrinks. A blank new name must give 422.
+    """
     a, b = upload_and_wait(client, sample_video)["id"], upload_and_wait(client, sample_video)["id"]
     client.put("/api/labels", json=[{"name": "Fish", "color": "#ff0"}, {"name": "Lobster", "color": "#f60"}, {"name": "Crab", "color": "#c00"}])
     client.put(f"/api/videos/{a}/annotations", json=[_box(1, 0, 1, "Lobster"), _box(2, 1, 2, "Crab")])
@@ -93,6 +111,9 @@ def test_renaming_a_species_updates_every_video_and_can_merge(client, sample_vid
 
 
 def test_sam_settings_come_from_env_then_the_saved_token_file(tmp_path, monkeypatch):
+    """SAM worker settings are read from env vars first, then from the saved token file, otherwise the feature is off.
+    How: Clears the env vars and points the token-file path at a temp location. With nothing set both values are None. After writing a token file the URL defaults to the localhost tunnel. Setting env vars must override the file.
+    """
     from app import config
     for k in ("FISHLABEL_SAM_URL", "FISHLABEL_SAM_TOKEN"):
         monkeypatch.delenv(k, raising=False)

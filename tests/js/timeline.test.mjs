@@ -6,6 +6,8 @@ import { AnnotationStore } from "../../static/js/domain/AnnotationStore.js";
 const R = x => ({ x, y: 0, w: 10, h: 10 });
 const colors = { Shark: "#f00", Ray: "#00f", Fish: "#ff0" };
 
+// What: The timeline has one lane per species that has boxes, in catalogue order, with counts, keyframes and spans.
+// How: Builds boxes for Shark (two keyframes) and Ray and checks the lane names and order, colour, keyframes, spans, and that Fish has no lane.
 test("one lane per species that has boxes, in species-list order, with counts, keyframes and interpolated spans", () => {
   const s = new AnnotationStore([], { fps: 10, frameCount: 200 });
   const a = s.create(0, R(0), "Shark"); s.copyToFrame(a, 20);                    // Shark track: keyframes 0 and 20 -> span 0..20
@@ -18,6 +20,8 @@ test("one lane per species that has boxes, in species-list order, with counts, k
   assert.deepEqual([...ray.frames].sort((x, y) => x - y), [10, 11]);             // both species are visible at frames 10-11 in separate lanes
 });
 
+// What: Species missing from the catalogue still get a lane after the known ones, with tracks counted per lane.
+// How: Adds a 'Ghost' box and two Sharks and checks lane order, track counts and the fallback colour.
 test("species not in the catalogue (orphans) still get a lane, after the known ones; tracks are counted per lane", () => {
   const s = new AnnotationStore([], { fps: 10, frameCount: 50 });
   s.create(0, R(0), "Ghost"); s.create(1, R(0), "Shark"); s.create(2, R(0), "Shark");
@@ -25,6 +29,8 @@ test("species not in the catalogue (orphans) still get a lane, after the known o
   assert.deepEqual(lanes.map(l => [l.name, l.tracks.size, l.color]), [["Shark", 2, "#f00"], ["Ghost", 1, "#888"]]);
 });
 
+// What: No boxes means no lanes.
+// How: Builds lanes from an empty store.
 test("no boxes -> no lanes", () => {
   assert.deepEqual(buildLanes(new AnnotationStore([], { fps: 10, frameCount: 50 }), ["Shark"], () => "#fff"), []);
 });

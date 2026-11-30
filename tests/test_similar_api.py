@@ -55,6 +55,9 @@ def wait_done(c, sid):
 
 
 def test_whole_scan_lifecycle_reports_scenes_in_seconds_not_frames(tmp_path, sample_video):
+    """The whole similar-search flow: start, wait, and see scenes with times in seconds.
+    How: A fake worker returns candidates. Checks the spec sent to the worker (interval, size, fps, references), progress, the merged scene (start, end, duration, jump frame, thumbnail), screen times with and without the reference, and a lower threshold gives more time.
+    """
     s = FakeSearcher([cand(.1, .9), cand(1.5, .8), cand(1.75, .85), cand(.6, .55)])
     with make(tmp_path, s) as c:
         vid = seed(c, sample_video)
@@ -78,6 +81,9 @@ def test_whole_scan_lifecycle_reports_scenes_in_seconds_not_frames(tmp_path, sam
 
 
 def test_feedback_listing_and_delete(tmp_path, sample_video):
+    """Accept/reject feedback is saved, listed and deleted correctly.
+    How: Sets a verdict, clears it, rejects an invalid verdict (422), checks the search list row and History entry, then deletes and expects 404.
+    """
     with make(tmp_path, FakeSearcher([cand(1.0, .9)])) as c:
         vid = seed(c, sample_video)
         sid = c.post(f"/api/videos/{vid}/similar", json={"track": 7, "interval_s": .5}).json()["id"]
@@ -95,6 +101,9 @@ def test_feedback_listing_and_delete(tmp_path, sample_video):
 
 
 def test_bad_requests(tmp_path, sample_video):
+    """Invalid search requests are rejected.
+    How: An unknown track and a too small interval give 422, an unknown video 404, and an app with no worker gives 503.
+    """
     with make(tmp_path, FakeSearcher([])) as c:
         vid = seed(c, sample_video)
         assert c.post(f"/api/videos/{vid}/similar", json={"track": 99}).status_code == 422          # no such track
@@ -106,6 +115,9 @@ def test_bad_requests(tmp_path, sample_video):
 
 
 def test_a_worker_failure_becomes_a_readable_error(tmp_path, sample_video):
+    """A worker error shows up as a readable error on the search.
+    How: The fake worker returns an error state and the API must show the message and no scenes.
+    """
     class Failing(FakeSearcher):
         def poll(self, remote_id, since):
             return {"state": "error", "error": "RuntimeError: CUDA out of memory", "progress": {"done_s": 0, "total_s": 2, "pct": 0, "eta_s": None},
@@ -117,6 +129,9 @@ def test_a_worker_failure_becomes_a_readable_error(tmp_path, sample_video):
 
 
 def test_restart_resumes_running_scans_and_fails_the_ones_that_never_started(tmp_path, sample_video):
+    """After a restart, running searches resume and ones that never started are failed.
+    How: Saves two scans directly in the repository, calls resume() and checks one is polled again and the other is an error mentioning 'restart'.
+    """
     from app.domain.models import SimilarScan
     from app.container import build_container
     cfg = Settings(data_dir=tmp_path / "d", static_dir=tmp_path, auth_enabled=False, scrypt_n=16)
@@ -131,6 +146,9 @@ def test_restart_resumes_running_scans_and_fails_the_ones_that_never_started(tmp
 
 
 def test_reference_can_be_limited_to_part_of_the_track_and_unsure_calibration_shows_best_guesses(tmp_path, sample_video):
+    """The reference can be a part of the track, and unsure calibration still shows the best guesses.
+    How: Passes a time range and checks only those frames are sent. With low-confidence calibration the scenes are automatic and not empty, but an explicit threshold is respected.
+    """
     class Unsure(FakeSearcher):
         def poll(self, remote_id, since):
             d = super().poll(remote_id, since)
@@ -147,6 +165,9 @@ def test_reference_can_be_limited_to_part_of_the_track_and_unsure_calibration_sh
 
 
 def test_scenes_carry_a_box_for_every_matching_moment_and_strictness_presets_say_how_many_results_each_gives(tmp_path, sample_video):
+    """Each scene includes a light box for every matching moment, and the strictness presets are calculated.
+    How: Checks moments have times and boxes but no pictures, the three preset thresholds and scene counts, and that a stricter threshold gives fewer moments.
+    """
     s = FakeSearcher([cand(1.0, .95), cand(1.5, .75), cand(1.75, .65)])          # th: default .6, floor .5
     with make(tmp_path, s) as c:
         vid = seed(c, sample_video)

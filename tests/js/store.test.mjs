@@ -5,6 +5,8 @@ import { AnnotationStore } from "../../static/js/domain/AnnotationStore.js";
 const mk = (boxes = []) => new AnnotationStore(boxes, { fps: 10, frameCount: 200 });
 const R = (x, y = 0, w = 10, h = 10) => ({ x, y, w, h });
 
+// What: Frames between two keyframes of one track get a computed (ghost) box.
+// How: Keyframes at frames 0 and 10 give a ghost at frame 5 with x halfway, and nothing after the last keyframe.
 test("interpolates between keyframes of the same track", () => {
   const s = mk(); const a = s.create(0, R(0), "Shark");
   s.copyToFrame({ ...a, ...R(100) }, 10);
@@ -13,23 +15,31 @@ test("interpolates between keyframes of the same track", () => {
   assert.equal(s.find(a.track, 11), null);
 });
 
+// What: An end marker stops interpolation.
+// How: Marks the first box as the end and checks no box is found at frame 2.
 test("end-of-track stops interpolation", () => {
   const s = mk(); const a = s.create(0, R(0), "Ray"); s.copyToFrame({ ...a, ...R(10) }, 4);
   s.toggleEnd(s.index.boxesAt(0)[0]);
   assert.equal(s.find(a.track, 2), null);
 });
 
+// What: Two keyframes more than 6 s apart are not connected.
+// How: Frames 0 and 100 at 10 fps (10 s) give nothing at frame 50.
 test("gaps longer than 6 seconds are not bridged", () => {
   const s = mk(); const a = s.create(0, R(0), "Ray"); s.copyToFrame(a, 100);   // 10 s at 10 fps
   assert.equal(s.find(a.track, 50), null);
 });
 
+// What: Undo and redo restore earlier states.
+// How: Creates, removes, undoes and redoes a box and checks the box count each time.
 test("undo / redo restore previous state", () => {
   const s = mk(); const a = s.create(3, R(1), "Ray");
   s.remove(a); assert.equal(s.boxes.length, 0);
   s.undo(); assert.equal(s.boxes.length, 1); s.redo(); assert.equal(s.boxes.length, 0);
 });
 
+// What: Dragging a ghost box turns it into a real keyframe as one undo step.
+// How: Edits the ghost at frame 5, checks it is now real at x=70, then undo restores the ghost.
 test("dragging a ghost materialises it as a keyframe in one undo step", () => {
   const s = mk(); const a = s.create(0, R(0), "Ray"); s.copyToFrame({ ...a, ...R(100) }, 10);
   const ghost = s.find(a.track, 5);
@@ -38,6 +48,8 @@ test("dragging a ghost materialises it as a keyframe in one undo step", () => {
   s.undo(); assert.equal(s.find(a.track, 5).ghost, true);
 });
 
+// What: Baking turns all interpolated boxes into real ones, and copy-from-previous skips ended tracks.
+// How: Bakes frames 0-4 (3 new boxes, 5 total). Copy to frame 5 copies 1 box, and after marking the end, copying to frame 6 copies none.
 test("bake creates every in-between box; copyFromPrevious skips ended tracks", () => {
   const s = mk(); const a = s.create(0, R(0), "Ray"); s.copyToFrame({ ...a, ...R(40) }, 4);
   const g = s.bakePreview(); assert.equal(g.length, 3); s.bake(g); assert.equal(s.boxes.length, 5);
@@ -45,11 +57,15 @@ test("bake creates every in-between box; copyFromPrevious skips ended tracks", (
   s.toggleEnd(s.index.boxesAt(5)[0]); assert.equal(s.copyFromPrevious(6), 0);   // ended track is not carried over
 });
 
+// What: Renaming labels works and saved coordinates are rounded to 2 decimals.
+// How: Renames A to B and checks the label and that 1.23456 is saved as 1.23.
 test("renameLabels and serialize round coordinates", () => {
   const s = mk(); s.create(0, R(1.23456), "A"); s.renameLabels({ A: "B" });
   assert.equal(s.boxes[0].label, "B"); assert.equal(s.serialize()[0].x, 1.23);
 });
 
+// What: Changing one box's label changes the whole track (the label belongs to the animal), as one undo step.
+// How: Relabels the middle box of a 3-box track to Fish. All three change, the other track does not, and one undo reverts all.
 test("relabelling one box relabels the whole track (the label belongs to the animal)", () => {
   const s = mk(); const a = s.create(0, R(0), "Shark"); s.copyToFrame(a, 1); s.copyToFrame(a, 2);
   const other = s.create(0, R(50), "Ray");
@@ -61,6 +77,8 @@ test("relabelling one box relabels the whole track (the label belongs to the ani
 
 import { planLabelChanges, describeRemoval } from "../../static/js/annotator/labelPlan.js";
 
+// What: Deleting a species removes its boxes, keeps others, and cannot be undone.
+// How: Removes Shark (3 boxes) and checks only Ray remains. Undo must not bring Shark back.
 test("deleting species removes its boxes from the video, keeps others, and is not undoable", () => {
   const s = mk(); s.create(0, R(0), "Shark"); const t2 = s.create(1, R(5), "Shark"); s.copyToFrame(t2, 2); s.create(0, R(50), "Ray");
   assert.equal(s.removeByLabels(["Shark"]), 3);
@@ -69,6 +87,8 @@ test("deleting species removes its boxes from the video, keeps others, and is no
   assert.equal(s.visibleAt(0).length, 1);
 });
 
+// What: The label edit plan lists what will be removed or renamed and ignores new or unchanged species.
+// How: Compares an original list with edited items and checks the removed/renamed result, then an unchanged list gives nothing.
 test("planLabelChanges separates deletions from renames and ignores new/untouched species", () => {
   const original = [{ name: "Shark" }, { name: "Ray" }, { name: "Fish" }];
   const items = [{ name: "Ray", orig: "Ray" }, { name: "Spiny lobster", orig: "Fish" }, { name: "Crab" /* new */ }];
@@ -76,6 +96,8 @@ test("planLabelChanges separates deletions from renames and ignores new/untouche
   assert.deepEqual(planLabelChanges(original, original.map(l => ({ ...l, orig: l.name }))), { removed: [], renamed: [] });
 });
 
+// What: The delete confirmation names what will be lost in seconds and is skipped when nothing is lost.
+// How: Checks the message text (rounded seconds, number of videos, 'cannot be undone', no mention of boxes). No usage means null, and without server data it uses this video's own time.
 test("the confirmation spells out exactly what will be deleted, and is skipped when nothing is lost", () => {
   const msg = describeRemoval(["Shark", "Ray"], { Shark: { seconds: 14.6, videos: 2 }, Ray: { seconds: 0.4, videos: 1 } }, {});
   assert.match(msg, /remove 15 s of labelled footage/); assert.match(msg, /“Shark” \(15 s on screen, in 2 videos\)/); assert.match(msg, /“Ray” \(0\.4 s on screen\)/); assert.match(msg, /cannot be undone/);
@@ -86,6 +108,8 @@ test("the confirmation spells out exactly what will be deleted, and is skipped w
 
 // ---- read-only (someone else holds the edit lock): nothing may change, in one place
 import { AnnotationStore as _Store } from "../../static/js/domain/AnnotationStore.js";
+// What: A read-only store ignores every edit, and editing works again once it is unlocked.
+// How: Turns on readOnly and tries create, remove, relabel, undo, redo and begin-edit. Checks nothing changed and the version is the same. Then turns it off and relabels.
 test("a read-only store refuses every kind of edit", () => {
   const s = new _Store([{ id: 1, frame: 0, track: 1, label: "Fish", x: 1, y: 1, w: 10, h: 10 }], { fps: 25, frameCount: 100 });
   s.readOnly = true; const v = s.version;
