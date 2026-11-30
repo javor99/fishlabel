@@ -194,7 +194,7 @@ kbd{background:rgba(4,16,28,.8);border:1px solid var(--stroke);border-bottom-wid
 
 /* ============================================================ ANNOTATOR */
 .ann{height:100vh;display:flex;flex-direction:column;padding:10px;gap:10px}
-.top{display:flex;align-items:center;gap:12px;padding:8px 14px;border-radius:16px}
+.top{display:flex;align-items:center;gap:12px;padding:8px 14px;border-radius:16px;position:relative;z-index:50}   /* above the panels below, so its menus (Export, account) are never hidden */
 .top h2{margin:0;font:700 17px var(--display);letter-spacing:-.01em;max-width:34vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .top .back{padding:6px 12px;border-radius:11px}
 .mini{display:flex;gap:6px}
@@ -326,7 +326,7 @@ table.team .acts{text-align:right;white-space:nowrap}table.team .acts button{pad
 /* ---- read-only mode (someone else is editing) */
 .rolebar{display:flex;align-items:center;gap:14px;justify-content:space-between;margin:8px 0 0;padding:10px 16px;border-radius:14px;background:rgba(255,196,87,.12);border:1px solid rgba(255,196,87,.45);color:#ffe2a8;font-size:14px}
 .rolebar.hidden{display:none}
-.ann.ro .magic,.ann.ro #selsec,.ann.ro .tools,.ann.ro #b-labels,.ann.ro #simcard{opacity:.4;pointer-events:none;filter:saturate(.5)}
+.ann.ro .magic,.ann.ro #selsec,.ann.ro #b-labels,.ann.ro #simcard{opacity:.4;pointer-events:none;filter:saturate(.5)}
 .ann.ro #cv{cursor:default}
 .badge-edit{position:absolute;left:10px;top:10px;z-index:2;padding:3px 10px;border-radius:999px;font:600 12px var(--font);background:rgba(255,196,87,.9);color:#3a2800;box-shadow:0 4px 14px -4px rgba(0,0,0,.6)}
 .badge-edit.me{background:rgba(94,231,255,.9);color:#03212b}

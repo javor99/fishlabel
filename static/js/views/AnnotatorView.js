@@ -192,7 +192,6 @@ export class AnnotatorView {
     on("#b-m10", () => player.step(-10)); on("#b-p10", () => player.step(10));
     on("#b-play", () => player.toggle()); on("#b-fit", () => commands.resetView());
     on("#b-enh", () => $("#enh").classList.toggle("hidden"));
-    on("#b-copyprev", () => commands.copyFromPrevious()); on("#b-bake", () => commands.fillInBetween());
     on("#b-help", () => this.#help());
     const lanesBtn = $("#b-lanes"), syncLanes = () => { lanesBtn.classList.toggle("primary", this.timeline.expanded); lanesBtn.textContent = this.timeline.expanded ? "☰ Hide lanes" : "☰ Species lanes"; };
     this.toggleLanes = () => { this.timeline.toggle(); syncLanes(); }; lanesBtn.onclick = this.toggleLanes; syncLanes();
@@ -287,9 +286,6 @@ export class AnnotatorView {
           <section class="card2 glass" id="selsec"></section>
           <section class="card2 glass hidden" id="simcard"></section>
           <section class="card2 glass"><h3>In this frame</h3><div class="blist" id="blist"></div></section>
-          <section class="card2 glass tools"><h3>Tracking tools</h3>
-            <div class="btnrow"><button id="b-copyprev" title="C">Copy from previous</button><button id="b-bake">Fill in-between</button></div>
-            <div class="hint" style="margin-top:8px">Boxes of the same track are interpolated between keyframes (dashed). Drag a dashed box to correct it.</div></section>
         </aside>
       </div>
     </div>`;
