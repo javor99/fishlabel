@@ -26,6 +26,9 @@ Passwords must be unique and at least 4 characters. Set `FISHLABEL_COOKIE_SECURE
 Other settings: `FISHLABEL_AUTH=0` (disable login, local use only), `FISHLABEL_SESSION_DAYS`, `FISHLABEL_TRUST_PROXY=1`,
 `FISHLABEL_ALLOWED_ORIGINS`.
 
+## Deploying
+See [DEPLOY.md](DEPLOY.md) (Docker + automatic HTTPS, systemd, backups, GPU worker connection).
+
 ## Working together
 Up to ~5 people can use it at once. Only one person edits a given video at a time; anyone else who opens it gets a read-only
 view (with a banner saying who is editing) and it unlocks when the editor leaves. An abandoned lock frees itself after

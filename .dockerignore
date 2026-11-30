@@ -1,0 +1,11 @@
+.git
+.venv
+data
+sam_cache
+sam_worker
+tests
+__pycache__
+*.pyc
+node_modules
+.env
+deploy

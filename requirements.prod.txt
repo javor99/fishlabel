@@ -1,0 +1,7 @@
+# runtime only (what the container installs)
+fastapi
+uvicorn[standard]
+python-multipart
+httpx            # clients for the SAM worker and OpenAI
+numpy
+pillow

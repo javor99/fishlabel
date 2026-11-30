@@ -88,6 +88,10 @@ Designed for ~5 simultaneous users on a few accounts, one uvicorn process (in-me
   restart interrupted are re-queued at startup. SQLite is in WAL mode with a 30 s busy timeout. Uploads are capped
   (`FISHLABEL_MAX_UPLOAD_GB`, default 20) and half-written files are removed.
 
+## Packaging (stage 9)
+`Dockerfile` (python-slim + ffmpeg, non-root, single uvicorn process, `/healthz`), `docker-compose.yml` (app + Caddy for
+automatic HTTPS, data volume), `deploy/` (Caddyfile, env.example, systemd unit, backup script). See DEPLOY.md.
+
 ## Front end (no build step)
 - `domain/`: `AnnotationStore` (boxes, tracks, interpolation, undo, screen time), `TrackIndex`, `Interpolator`, `LabelCatalog`.
 - `annotator/`: `Player` (frame-accurate video), `Viewport`, `StageRenderer` + `Timeline` (canvas), `tools.js` + `InteractionController`

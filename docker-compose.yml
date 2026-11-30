@@ -1,0 +1,25 @@
+# docker compose up -d --build        (needs a .env file: copy deploy/env.example)
+services:
+  app:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      FISHLABEL_COOKIE_SECURE: "1"          # served over HTTPS by Caddy
+      FISHLABEL_TRUST_PROXY: "1"            # real client address from Caddy (the app port is NOT published)
+    volumes:
+      - fishlabel-data:/data                # database + videos: back this up
+    expose: ["8000"]
+    extra_hosts: ["host.docker.internal:host-gateway"]   # lets the app reach an SSH tunnel to the GPU pod running on the host
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on: [app]
+    env_file: .env
+    ports: ["80:80", "443:443"]
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+volumes:
+  fishlabel-data:
+  caddy-data:

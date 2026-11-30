@@ -1,0 +1,17 @@
+# Without Docker: /etc/systemd/system/fishlabel.service   (then: systemctl enable --now fishlabel)
+# Put the reverse proxy (Caddy/nginx) in front for HTTPS and set FISHLABEL_COOKIE_SECURE=1.
+[Unit]
+Description=FishLabel
+After=network.target
+
+[Service]
+User=fishlabel
+WorkingDirectory=/opt/fishlabel
+EnvironmentFile=/etc/fishlabel.env
+ExecStart=/opt/fishlabel/.venv/bin/uvicorn app.main:create_app --factory --host 127.0.0.1 --port 8000
+Restart=on-failure
+NoNewPrivileges=true
+ProtectSystem=full
+
+[Install]
+WantedBy=multi-user.target
