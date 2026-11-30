@@ -8,7 +8,7 @@ import httpx
 
 from ..domain.errors import NothingFound, TrackerUnavailable, UpstreamError
 from ..domain.models import TrackedBox, TrackerStatus, TrackNote, TrackRequest
-from ..domain.ports import ObjectTracker
+from ..domain.ports import ObjectTracker, SimilaritySearcher
 
 
 class NullTracker(ObjectTracker):
@@ -87,3 +87,48 @@ class RemoteSamTracker(ObjectTracker):
                                          score=d.get("score"), end=bool(d.get("end")))
         except httpx.TransportError as e:
             raise TrackerUnavailable(f"SAM worker unreachable: {type(e).__name__}") from e
+
+
+class NullSearcher(SimilaritySearcher):
+    configured = False
+
+    def start(self, spec):
+        raise TrackerUnavailable("Set FISHLABEL_SAM_URL to a running sam_worker to enable similarity search")
+
+    def poll(self, remote_id, since):
+        raise TrackerUnavailable("similarity search is not configured")
+
+    def cancel(self, remote_id):
+        pass
+
+
+class RemoteSimilaritySearcher(SimilaritySearcher):
+    """The whole-video scan runs on the GPU worker; this only starts it, polls it and cancels it."""
+
+    def __init__(self, base_url: str, token: str | None = None, client_factory=httpx.Client):
+        headers = {"Authorization": f"Bearer {token}"} if token else {}
+        self._client = lambda **kw: client_factory(base_url=base_url.rstrip("/"), headers=headers, timeout=30.0, **kw)
+
+    def _call(self, method: str, path: str, **kw):
+        try:
+            with self._client() as c:
+                r = c.request(method, path, **kw)
+        except httpx.TransportError as e:
+            raise TrackerUnavailable(f"SAM worker unreachable: {type(e).__name__}") from e
+        if r.status_code == 404:
+            raise UpstreamError("the worker no longer knows this scan (it was restarted)")
+        if r.status_code != 200:
+            raise UpstreamError(f"SAM worker returned {r.status_code}: {r.text[:160]}")
+        return r.json()
+
+    def start(self, spec: dict) -> str:
+        return self._call("POST", "/scans", json=spec)["scan_id"]
+
+    def poll(self, remote_id: str, since: int) -> dict:
+        return self._call("GET", f"/scans/{remote_id}", params={"since": since})
+
+    def cancel(self, remote_id: str) -> None:
+        try:
+            self._call("DELETE", f"/scans/{remote_id}")
+        except Exception:  # noqa: BLE001 - best effort
+            pass

@@ -169,3 +169,45 @@ def assist_track(vid: str, body: ClickBody, c: Container = Depends(container)):
             events.close()
 
     return StreamingResponse(lines(), media_type="application/x-ndjson")
+
+
+# ---- find similar (whole-video search)
+class SimilarBody(BaseModel):
+    track: int
+    interval_s: float = Field(default=2.0, ge=0.5, le=60)
+    prompts: list[str] | None = None
+    ref_from_s: float | None = Field(default=None, ge=0)
+    ref_to_s: float | None = Field(default=None, ge=0)
+
+
+class FeedbackBody(BaseModel):
+    start: float
+    verdict: str | None = None
+
+
+@router.post("/api/videos/{vid}/similar")
+def similar_start(vid: str, body: SimilarBody, c: Container = Depends(container)):
+    s = c.similar_service.start(vid, body.track, body.interval_s, body.prompts, body.ref_from_s, body.ref_to_s)
+    return {"id": s.id, "state": s.state}
+
+
+@router.get("/api/videos/{vid}/similar")
+def similar_list(vid: str, c: Container = Depends(container)):
+    return c.similar_service.list(vid)
+
+
+@router.get("/api/similar/{sid}")
+def similar_results(sid: str, threshold: float | None = None, include_reference: bool = False, c: Container = Depends(container)):
+    return c.similar_service.results(sid, threshold, include_reference)
+
+
+@router.delete("/api/similar/{sid}")
+def similar_delete(sid: str, c: Container = Depends(container)):
+    c.similar_service.delete(sid)
+    return {"ok": True}
+
+
+@router.post("/api/similar/{sid}/feedback")
+def similar_feedback(sid: str, body: FeedbackBody, c: Container = Depends(container)):
+    c.similar_service.feedback(sid, body.start, body.verdict)
+    return {"ok": True}

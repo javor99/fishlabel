@@ -22,6 +22,11 @@ export class ApiClient {
   activity(limit = 30) { return this.#json(`/api/activity?limit=${limit}`); }
   assistPrepare(id) { return this.#json(`/api/videos/${id}/assist/prepare`, { method: "POST" }); }
   assistPrepareStatus(id) { return this.#json(`/api/videos/${id}/assist/prepare`); }
+  similarStart(id, body) { return this.#json(`/api/videos/${id}/similar`, { method: "POST", body }); }
+  similarList(id) { return this.#json(`/api/videos/${id}/similar`); }
+  similarResults(sid, threshold) { return this.#json(`/api/similar/${sid}${threshold == null ? "" : `?threshold=${threshold}`}`); }
+  similarDelete(sid) { return this.#json(`/api/similar/${sid}`, { method: "DELETE" }); }
+  similarFeedback(sid, start, verdict) { return this.#json(`/api/similar/${sid}/feedback`, { method: "POST", body: { start, verdict } }); }
   assistStatus() { return this.#json("/api/assist/status"); }
   /** Stream of boxes: first = clicked frame, then following frames. Throws on HTTP errors. */
   async *assistTrack(videoId, click, signal) {

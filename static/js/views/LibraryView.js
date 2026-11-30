@@ -17,6 +17,7 @@ const EVENT = {
   exported: { icon: "⇩", c: "var(--sun)", text: e => `Exported ${name(e)} as ${esc((e.detail.format || "").toUpperCase())}` },
   renamed: { icon: "✐", c: "var(--dim)", text: e => `Renamed “${esc(e.detail.from)}” → ${name(e)}` },
   deleted: { icon: "🗑", c: "var(--coral)", text: e => `Deleted ${name(e)}` },
+  similar_search: { icon: "🔎", c: "var(--sun)", text: e => `Searched ${name(e)} for more “${esc(e.detail.label)}” — ${e.detail.scenes} scene${e.detail.scenes === 1 ? "" : "s"}, ${fmtSpan(e.detail.seconds)} on screen` },
 };
 const name = e => `<b>${esc(e.video_name)}</b>`;
 function annotatedDetail(d) {

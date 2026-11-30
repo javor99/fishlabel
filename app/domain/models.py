@@ -183,3 +183,26 @@ class Description:
     """What the AI says is under the click: names (specific -> broad) and a tight box (normalised xywh)."""
     names: list
     box: Optional[tuple] = None
+
+
+@dataclass
+class SimilarScan:
+    """A whole-video search for objects that look like a tracked one. Results are raw candidates; scenes are derived."""
+    id: str
+    video_id: str
+    track: int
+    label: str
+    reference: list = field(default_factory=list)          # [{"frame", "box"}] boxes of the tracked animal
+    reference_range: tuple = (0.0, 0.0)                    # seconds covered by the reference track
+    params: dict = field(default_factory=dict)             # interval_s, prompts
+    state: str = "preparing"                               # preparing | running | done | error | cancelled
+    error: Optional[str] = None
+    stage: str = "making a light copy of the video"
+    progress: dict = field(default_factory=lambda: {"done_s": 0.0, "total_s": 0.0, "pct": 0.0, "eta_s": None})
+    thresholds: Optional[dict] = None
+    candidates: list = field(default_factory=list)
+    remote_id: Optional[str] = None
+    cursor: int = 0
+    created: float = 0.0
+    finished: Optional[float] = None
+    verdicts: dict = field(default_factory=dict)           # scene start (rounded s) -> "accept" | "reject"

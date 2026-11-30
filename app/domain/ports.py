@@ -7,7 +7,7 @@ from typing import AsyncIterator, Optional
 
 from typing import Iterator
 
-from .models import (ActivityEvent, Box, Description, ExportContext, ExportResult, Label, TrackedBox, TrackerStatus,
+from .models import (ActivityEvent, SimilarScan, Box, Description, ExportContext, ExportResult, Label, TrackedBox, TrackerStatus,
                      TrackNote, TrackRequest, Video, VideoMeta)
 
 
@@ -117,3 +117,28 @@ class ActivityRepository(ABC):
     def latest(self, video_id: str, kind: str) -> Optional[ActivityEvent]: ...
     @abstractmethod
     def recent(self, limit: int) -> list[ActivityEvent]: ...
+
+
+class SimilaritySearcher(ABC):
+    """Scans a whole video on the GPU machine for crops that look like a reference."""
+    configured = True
+
+    @abstractmethod
+    def start(self, spec: dict) -> str: ...
+    @abstractmethod
+    def poll(self, remote_id: str, since: int) -> dict: ...
+    @abstractmethod
+    def cancel(self, remote_id: str) -> None: ...
+
+
+class ScanRepository(ABC):
+    @abstractmethod
+    def save(self, scan: SimilarScan) -> None: ...
+    @abstractmethod
+    def get(self, scan_id: str) -> Optional[SimilarScan]: ...
+    @abstractmethod
+    def list_for_video(self, video_id: str) -> list[SimilarScan]: ...
+    @abstractmethod
+    def active(self) -> list[SimilarScan]: ...
+    @abstractmethod
+    def delete(self, scan_id: str) -> None: ...

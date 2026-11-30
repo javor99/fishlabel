@@ -11,7 +11,10 @@ from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel
 
 from .clip import extract_clip
+import uuid
+
 from .engines import Engine
+from .similar import DinoBioEmbedder, FfmpegFrameSource, ScanParams, ScanRunner
 
 
 class TrackBody(BaseModel):
@@ -28,7 +31,21 @@ class TrackBody(BaseModel):
     box: list[float] | None = None
 
 
-def create_worker_app(engine: Engine, cache_dir: Path, clip_factory=extract_clip, token: str | None = None) -> FastAPI:
+class ScanBody(BaseModel):
+    video_id: str
+    width: int
+    height: int
+    fps: float
+    duration: float
+    references: list[dict]
+    prompts: list[str] | None = None
+    interval_s: float = 2.0
+    start_s: float = 0.0
+    end_s: float | None = None
+
+
+def create_worker_app(engine: Engine, cache_dir: Path, clip_factory=extract_clip, token: str | None = None,
+                      scan_factory=None, embedder=None) -> FastAPI:
     cache_dir.mkdir(parents=True, exist_ok=True)
     app, gpu = FastAPI(title="FishLabel SAM worker"), threading.Lock()
 
@@ -85,5 +102,39 @@ def create_worker_app(engine: Engine, cache_dir: Path, clip_factory=extract_clip
                     yield json.dumps({"error": f"{type(e).__name__}: {e}"}) + "\n"
 
         return StreamingResponse(lines(), media_type="application/x-ndjson")
+
+    # ---------------------------------------------------------------- whole-video similarity scans
+    scans: dict[str, ScanRunner] = {}
+    shared = {"embedder": embedder}
+
+    def make_runner(params: ScanParams) -> ScanRunner:
+        if scan_factory:
+            return scan_factory(params)
+        shared["embedder"] = shared["embedder"] or DinoBioEmbedder()
+        return ScanRunner(params, engine, shared["embedder"], FfmpegFrameSource(video_path(params.video_id), params.fps), gpu)
+
+    @app.post("/scans")
+    def start_scan(b: ScanBody):
+        if not video_path(b.video_id).exists():
+            raise HTTPException(404, "video not on the worker")
+        if not b.references or not 0.25 <= b.interval_s <= 120:
+            raise HTTPException(422, "need at least one reference box and 0.25 <= interval_s <= 120")
+        params = ScanParams(video_id=b.video_id, width=b.width, height=b.height, fps=b.fps, duration=b.duration, references=b.references,
+                            prompts=b.prompts or ["sea creature"], interval_s=b.interval_s, start_s=b.start_s, end_s=b.end_s)
+        sid = uuid.uuid4().hex[:10]
+        scans[sid] = make_runner(params).start()
+        return {"scan_id": sid}
+
+    @app.get("/scans/{sid}")
+    def scan_status(sid: str, since: int = 0):
+        if sid not in scans:
+            raise HTTPException(404, "unknown scan (the worker may have restarted)")
+        return scans[sid].snapshot(since)
+
+    @app.delete("/scans/{sid}")
+    def cancel_scan(sid: str):
+        if sid in scans:
+            scans[sid].cancel()
+        return {"ok": True}
 
     return app

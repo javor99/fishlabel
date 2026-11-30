@@ -3,8 +3,8 @@ import { fmtTime } from "../util.js";
 
 /** Draws boxes, handles, guides over the video. Pure view: reads state, mutates nothing. */
 export class StageRenderer {
-  constructor({ canvas, video, viewport, store, player, selection, labels, interaction, assist }) {
-    Object.assign(this, { cv: canvas, video, vp: viewport, store, player, selection, labels, interaction, assist });
+  constructor({ canvas, video, viewport, store, player, selection, labels, interaction, assist, similar }) {
+    Object.assign(this, { cv: canvas, video, vp: viewport, store, player, selection, labels, interaction, assist, similar });
     this.g = canvas.getContext("2d");
   }
   resize(w, h, dpr) { this.cv.width = w * dpr; this.cv.height = h * dpr; this.vp.resize(w, h, dpr); }
@@ -16,6 +16,7 @@ export class StageRenderer {
     for (const b of this.store.visibleAt(this.player.frame)) this.#box(b, o);
     this.interaction.tool?.preview(g);
     this.#pendingMarker();
+    this.#suggestion(o);
     this.#crosshair();
   }
   #box(b, o) {
@@ -31,6 +32,17 @@ export class StageRenderer {
     g.fillStyle = "#fff"; g.strokeStyle = "#000"; g.lineWidth = 1;
     const { entries, size } = handlesFor(w, h), r = size / 2;
     for (const [, [fx, fy]] of entries) { g.fillRect(x + w * fx - r, y + h * fy - r, size, size); g.strokeRect(x + w * fx - r, y + h * fy - r, size, size); }
+  }
+  #suggestion(o) {         // the box "Find similar" suggests for the selected scene: gold, dashed, labelled
+    const sg = this.similar?.suggestion(this.player.frame / this.player.fps); if (!sg) return;
+    const g = this.g, [bx, by, bw, bh] = sg.box, x = o.x + bx * o.s, y = o.y + by * o.s, w = bw * o.s, h = bh * o.s, t = performance.now() / 1000;
+    g.save(); g.shadowColor = "#ffd166"; g.shadowBlur = 14 + 6 * Math.sin(t * 4);
+    g.fillStyle = "rgba(255,209,102,.14)"; g.fillRect(x, y, w, h);
+    g.strokeStyle = "#ffd166"; g.lineWidth = 3; g.setLineDash([10, 6]); g.lineDashOffset = -t * 18; g.strokeRect(x, y, w, h); g.restore();
+    g.font = "600 12px system-ui";                                                  // set BEFORE measuring, or the tag is too narrow
+    const text = `Suggested: ${sg.label.replace(/\s*\(.*\)/, "")}`, tw = g.measureText(text).width + 16, ty = y - 24 < 0 ? y + 2 : y - 24;
+    g.fillStyle = "#ffd166"; g.beginPath(); (g.roundRect ? g.roundRect(x, ty, tw, 21, 7) : g.rect(x, ty, tw, 21)); g.fill();
+    g.fillStyle = "#2a1c00"; g.fillText(text, x + 8, ty + 4);
   }
   #pendingMarker() {       // pulsing ring where the user clicked while SAM is thinking
     const m = this.assist?.pending; if (!m || m.frame !== this.player.frame) return;

@@ -8,11 +8,12 @@ from .container import build_container
 from .domain.errors import InvalidInput, NotFound, NothingFound, TrackerUnavailable, UpstreamError
 
 
-def create_app(settings: Settings | None = None, processor=None, tracker=None, describer=None) -> FastAPI:
+def create_app(settings: Settings | None = None, processor=None, tracker=None, describer=None, searcher=None) -> FastAPI:
     settings = settings or Settings.from_env()
     app = FastAPI(title="FishLabel")
-    app.state.container = build_container(settings, processor, tracker, describer)
+    app.state.container = build_container(settings, processor, tracker, describer, searcher)
     app.include_router(router)
+    app.router.on_startup.append(app.state.container.similar_service.resume)
 
     @app.exception_handler(NotFound)
     async def _nf(_: Request, e: NotFound):

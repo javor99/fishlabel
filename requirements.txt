@@ -4,6 +4,7 @@ uvicorn[standard]
 python-multipart
 httpx            # clients for the SAM worker and OpenAI (also FastAPI's test client)
 numpy            # sam_worker: decoding SAM outputs
+pillow           # find-similar: crops and thumbnails
 
 # development / tests
 pytest

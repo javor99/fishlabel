@@ -19,7 +19,7 @@ export function buildLanes(store, labelOrder, colorOf, fps = 25) {
 /** Scrubbable strip. Collapsed: one combined heat strip. Expanded: one lane per species (colour-coded) so overlapping
  *  species can be told apart. */
 export class Timeline {
-  dirty = true; #img = null; #w = 0; #h = COLLAPSED_H; #lanes = [];
+  dirty = true; #img = null; #w = 0; #h = COLLAPSED_H; #lanes = []; overlay = null;
   constructor(canvas, { store, player, tip, labels }) {
     this.cv = canvas; this.g = canvas.getContext("2d", { willReadFrequently: true });
     this.store = store; this.player = player; this.labels = labels; this.tip = tip;
@@ -36,7 +36,9 @@ export class Timeline {
   }
   get gutter() { return this.expanded ? GUTTER : 0; }
   get lanes() { return this.#lanes; }
-  get #laneCount() { return this.#lanes.length; }
+  /** Extra lane for search results: { label, color, spans: [[startFrame, endFrame, verdict]] } or null. */
+  setOverlay(o) { this.overlay = o; this.dirty = true; if (this.expanded) this.#applyHeight(); }
+  get #laneCount() { return this.#lanes.length + (this.overlay ? 1 : 0); }
   toggle() { this.setExpanded(!this.expanded); }
   setExpanded(on) { this.expanded = on; storage.set("fl_lanes", on); this.dirty = true; this.#applyHeight(); }
 
@@ -59,6 +61,11 @@ export class Timeline {
     let text = `frame ${f} · ${(f / this.player.fps).toFixed(2)}s`;
     if (this.expanded) {
       const idx = Math.floor((e.clientY - r.top) / LANE_H);
+      if (this.overlay && idx === this.#lanes.length) {
+        const secs = this.overlay.spans.reduce((a, s) => a + (s[1] - s[0]) / this.player.fps, 0);
+        tip.textContent = `${this.overlay.label} · ${this.overlay.spans.length} scene${this.overlay.spans.length === 1 ? "" : "s"} · ${fmtSpan(secs)} on screen`;
+        tip.style.left = `${Math.max(60, Math.min(r.width - 60, e.clientX - r.left))}px`; tip.style.opacity = 1; return;
+      }
       const lane = this.#lanes[idx];
       if (lane) { const n = this.store.index.boxesAt(f).filter(b => b.label === lane.name).length; text = `${lane.name} · ${text} · ${n ? "on screen" : "not here"} · ${fmtSpan(lane.seconds)} total`; }
     }
@@ -82,6 +89,16 @@ export class Timeline {
     g.fillStyle = "#fff"; g.fillRect(Math.floor(px) - d, 0, 2 * d, H);
   }
 
+  #drawOverlayBars(y, h, W, N, x0, d) {                                           // similar-scene spans, hatched so they read as "suggested"
+    const g = this.g, c = this.overlay.color;
+    for (const [a, b, verdict, selected] of this.overlay.spans) {
+      if (verdict === "reject") continue;
+      const x = x0 + a / N * (W - x0), w = Math.max(2 * d, (b - a) / N * (W - x0));
+      g.fillStyle = selected ? c + "cc" : verdict === "accept" ? "#7cf7b0" : c + "55"; g.fillRect(x, y, w, h);
+      g.strokeStyle = selected ? "#fff" : verdict === "accept" ? "#7cf7b0" : c; g.lineWidth = (selected ? 2 : 1) * d; g.strokeRect(x + d / 2, y + d / 2, Math.max(1, w - d), h - d);
+    }
+  }
+
   #drawCombined(W, H, N, d) {
     const g = this.g;
     g.fillStyle = "#2ec4b633";
@@ -91,11 +108,12 @@ export class Timeline {
     const dens = new Float32Array(Math.ceil(W) + 1);
     for (const [f, bs] of this.store.index.byFrame) dens[Math.floor(f / N * W)] += bs.length;
     dens.forEach((n, x) => { if (n) { g.fillStyle = `hsl(172 70% ${35 + Math.min(35, n * 6)}%)`; g.fillRect(x, H * .15, Math.max(1, d), H * .7); } });
+    if (this.overlay) this.#drawOverlayBars(H - 8 * d, 6 * d, W, N, 0, d);        // thin strip along the bottom
   }
 
   #drawLanes(W, H, N, d) {
     const g = this.g, G = GUTTER * d, lh = LANE_H * d, span = W - G;
-    if (!this.#lanes.length) { g.fillStyle = "#8aa5b6"; g.font = `${12 * d}px Inter, system-ui, sans-serif`; g.textBaseline = "middle"; g.fillText("No boxes yet — draw or click something", 14 * d, H / 2); return; }
+    if (!this.#lanes.length && !this.overlay) { g.fillStyle = "#8aa5b6"; g.font = `${12 * d}px Inter, system-ui, sans-serif`; g.textBaseline = "middle"; g.fillText("No boxes yet — draw or click something", 14 * d, H / 2); return; }
     g.font = `600 ${11 * d}px Inter, system-ui, sans-serif`; g.textBaseline = "middle";
     this.#lanes.forEach((l, i) => {
       const y = 4 * d + i * lh;
@@ -112,6 +130,15 @@ export class Timeline {
       const seen = new Set();
       for (const f of l.frames) { const x = Math.floor(G + f / N * span); if (!seen.has(x)) { seen.add(x); g.fillRect(x, y + lh * .15, Math.max(1, d), lh * .7); } }
     });
+    if (this.overlay) {                                                              // the search-results lane, below the species lanes
+      const i = this.#lanes.length, y = 4 * d + i * lh, secs = this.overlay.spans.reduce((a, s) => a + (s[1] - s[0]) / this.player.fps, 0);
+      g.fillStyle = "rgba(255,209,102,.06)"; g.fillRect(0, y, W, lh);
+      g.fillStyle = this.overlay.color; g.beginPath(); g.arc(12 * d, y + lh / 2, 4 * d, 0, 7); g.fill();
+      g.save(); g.beginPath(); g.rect(22 * d, y, G - 26 * d, lh); g.clip();
+      g.fillStyle = "#dbe9f1"; g.fillText(this.overlay.label, 22 * d, y + lh / 2 + d);
+      g.fillStyle = "#6f93a8"; g.textAlign = "right"; g.fillText(fmtSpan(secs), G - 6 * d, y + lh / 2 + d); g.textAlign = "left"; g.restore();
+      this.#drawOverlayBars(y + lh * .18, lh * .64, W, N, G, d);
+    }
     g.fillStyle = "rgba(120,200,230,.18)"; g.fillRect(G - d, 0, d, H);                        // gutter divider
   }
 }

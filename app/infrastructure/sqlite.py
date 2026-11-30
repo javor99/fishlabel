@@ -5,8 +5,10 @@ import sqlite3
 from pathlib import Path
 from typing import Optional
 
-from ..domain.models import ActivityEvent, Box, Label, Video, VideoStatus
-from ..domain.ports import (ActivityRepository, AnnotationRepository, LabelRepository,
+from dataclasses import asdict
+
+from ..domain.models import ActivityEvent, Box, Label, SimilarScan, Video, VideoStatus
+from ..domain.ports import (ActivityRepository, AnnotationRepository, LabelRepository, ScanRepository,
                             VideoRepository)
 
 DEFAULT_LABELS = [("Fish (unidentified)", "#ffd166"), ("Shark", "#ef476f"), ("Ray", "#118ab2"),
@@ -27,6 +29,7 @@ class Database:
                 CREATE TABLE IF NOT EXISTS labels(
                   id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE, color TEXT, pos INT);
                 CREATE TABLE IF NOT EXISTS annotations(video_id TEXT PRIMARY KEY, data TEXT);
+                CREATE TABLE IF NOT EXISTS scans(id TEXT PRIMARY KEY, video_id TEXT, created REAL, state TEXT, data TEXT);
                 CREATE TABLE IF NOT EXISTS activity(
                   id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL, video_id TEXT, video_name TEXT, kind TEXT, detail TEXT);""")
             cols = {r["name"] for r in c.execute("PRAGMA table_info(videos)")}      # lightweight migrations
@@ -146,3 +149,36 @@ class SqliteActivityRepository(ActivityRepository):
     def recent(self, limit: int) -> list[ActivityEvent]:
         with self.db.connect() as c:
             return [self._row(r) for r in c.execute("SELECT * FROM activity ORDER BY ts DESC, id DESC LIMIT ?", (limit,))]
+
+
+class SqliteScanRepository(ScanRepository):
+    def __init__(self, db: Database):
+        self.db = db
+
+    @staticmethod
+    def _row(r) -> SimilarScan:
+        d = json.loads(r["data"])
+        d["reference_range"] = tuple(d.get("reference_range") or (0.0, 0.0))
+        return SimilarScan(**d)
+
+    def save(self, scan: SimilarScan) -> None:
+        with self.db.connect() as c:
+            c.execute("INSERT OR REPLACE INTO scans(id,video_id,created,state,data) VALUES(?,?,?,?,?)",
+                      (scan.id, scan.video_id, scan.created, scan.state, json.dumps(asdict(scan))))
+
+    def get(self, scan_id: str):
+        with self.db.connect() as c:
+            r = c.execute("SELECT * FROM scans WHERE id=?", (scan_id,)).fetchone()
+        return self._row(r) if r else None
+
+    def list_for_video(self, video_id: str) -> list[SimilarScan]:
+        with self.db.connect() as c:
+            return [self._row(r) for r in c.execute("SELECT * FROM scans WHERE video_id=? ORDER BY created DESC", (video_id,))]
+
+    def active(self) -> list[SimilarScan]:
+        with self.db.connect() as c:
+            return [self._row(r) for r in c.execute("SELECT * FROM scans WHERE state IN ('preparing','running')")]
+
+    def delete(self, scan_id: str) -> None:
+        with self.db.connect() as c:
+            c.execute("DELETE FROM scans WHERE id=?", (scan_id,))

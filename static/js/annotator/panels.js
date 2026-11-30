@@ -1,6 +1,8 @@
 import { $, esc } from "../util.js";
 import { Toasts } from "../ui/Toasts.js";
-import { fmtSpan } from "../ui/format.js";
+import { fmtClock, fmtSpan } from "../ui/format.js";
+import { storage } from "../util.js";
+import { matchStrength } from "./similarHelpers.js";
 import { planLabelChanges, describeRemoval } from "./labelPlan.js";
 
 /** Sidebar panels: each renders from model state and forwards user intent to Commands. */
@@ -18,22 +20,36 @@ export class LabelPanel {
 }
 
 export class SelectionPanel {
-  constructor(el, { store, labels, commands }) { Object.assign(this, { el, store, labels, commands }); }
+  constructor(el, { store, labels, commands, similar, canSearch = () => false, duration = 0, player }) { Object.assign(this, { el, store, labels, commands, similar, canSearch, duration, player }); }
   render() {
     const it = this.commands.selected, c = this.commands;
-    if (!it) { this.el.innerHTML = `<h3>Selected</h3><div class="dim" style="font-size:12px">Click a box to select it, or drag on the video to draw a new one with the highlighted label.</div>`; return; }
+    if (!it) { this.el.innerHTML = `<h3>Selected</h3><div class="dim" style="font-size:12px">Click a box to select it, or drag on the video to draw a new one with the highlighted label.</div>
+      ${this.similar ? `<div class="hint" style="margin-top:8px">🔎 <b>Find similar</b> appears here once a box is selected: it scans the whole video for scenes that look like that animal.</div>` : ""}`; return; }
     const known = this.labels.has(it.label);
     this.el.innerHTML = `<h3>Selected · track #${it.track}${it.ghost ? " (interpolated)" : ""}</h3>
       <div class="field"><label>Label</label><select id="sl">${this.labels.labels.map(l => `<option ${l.name === it.label ? "selected" : ""}>${esc(l.name)}</option>`).join("")}${known ? "" : `<option selected>${esc(it.label)}</option>`}</select></div>
       <div class="field"><label>Note (behaviour, confidence…)</label><input id="sn" value="${esc(it.note || "")}" ${it.ghost ? "disabled" : ""}></div>
       <div class="btnrow"><button id="sd" title="D">Copy → next frame</button>
       <button id="se" title="E" ${it.ghost ? "disabled" : ""}>${it.end ? "✔ Track ends here" : "Track ends here"}</button>
-      <button class="danger" id="sx" title="Del">Delete</button></div>`;
+      <button class="danger" id="sx" title="Del">Delete</button></div>${this.#finder(it)}`;
     $("#sl", this.el).onchange = e => c.chooseLabel(e.target.value);
     $("#sn", this.el).oninput = e => { it.note = e.target.value || undefined; if (!it.note) delete it.note; this.store.touch(true); };
     $("#sd", this.el).onclick = () => c.copyToNextFrame();
     $("#se", this.el).onclick = () => c.toggleEndOfTrack();
     $("#sx", this.el).onclick = () => c.deleteSelected(false);
+    const find = $("#sfind", this.el), sel = $("#sint", this.el);
+    if (find) {
+      const est = () => { const s = +sel.value; $("#sest", this.el).textContent = `Scans all ${fmtSpan(this.duration)}: about ${fmtSpan(this.duration / s / 7 + 27)} on the GPU`; storage.set("fl_sim_int", s); };
+      sel.onchange = est; est();
+      find.onclick = () => this.similar.start(it.track, +sel.value);
+    }
+  }
+  #finder(it) {
+    if (!this.similar || it.ghost) return "";
+    const ok = this.canSearch(), saved = storage.get("fl_sim_int", 2);
+    return `<div class="simfind"><button id="sfind" ${ok ? "" : "disabled"} title="${ok ? "Scan the whole video for scenes that look like this track" : "Needs the SAM worker"}">🔎 Find similar</button>
+      <select id="sint" title="How often to look">${[[1, "every 1 s"], [2, "every 2 s"], [5, "every 5 s"], [10, "every 10 s"]].map(([v, t]) => `<option value="${v}" ${v === saved ? "selected" : ""}>${t}</option>`).join("")}</select></div>
+      <div class="hint" id="sest" style="margin-top:6px"></div>`;
   }
 }
 
@@ -45,6 +61,83 @@ export class BoxListPanel {
   render() {
     const v = this.store.visibleAt(this.player.frame);
     this.el.innerHTML = v.map(b => `<div class="it ${b.track === this.selection.track ? "on" : ""}" data-t="${b.track}"><span class="sw" style="background:${this.labels.colorOf(b.label)}"></span>${esc(b.label)}<i>#${b.track}${b.ghost ? " · interp" : ""}</i></div>`).join("") || `<div class="dim" style="font-size:12px">None</div>`;
+  }
+}
+
+/** "Find similar" results, written to be followed step by step:
+ *  1. pick a possible match -> the video jumps there and a gold dashed box is drawn on the animal,
+ *  2. decide: Add box / Add & track / Not it -> it moves on to the next suggestion. */
+export class SimilarPanel {
+  #shell = null;
+  constructor(el, { similar, onSelect, onAdd, onTrack, onReject }) {
+    Object.assign(this, { el, similar, onSelect, onAdd, onTrack, onReject });
+    similar.on("change", () => this.render());
+    el.onclick = e => {
+      const btn = e.target.closest("button[data-a]"), card = e.target.closest(".scene");
+      const scene = card && this.similar.scan?.scenes.find(s => String(s.start) === card.dataset.start);
+      if (btn) {
+        const a = btn.dataset.a, sel = this.similar.selected;
+        if (a === "clear" || a === "stop") this.similar.cancel();
+        else if (a === "strict" || a === "balanced" || a === "loose") this.similar.setPreset(a);
+        else if (a === "next") { const n = this.similar.advance(); if (n) this.onSelect(n); }
+        else if (sel && a === "add") this.onAdd(sel);
+        else if (sel && a === "track") this.onTrack(sel);
+        else if (sel && a === "reject") this.onReject(sel);
+        return;
+      }
+      if (scene) { this.similar.select(scene); this.onSelect(scene); }
+    };
+  }
+  render() {
+    const sm = this.similar, d = sm.scan;
+    if (!d && !sm.busy && !sm.error) { this.el.classList.add("hidden"); this.#shell = null; return; }
+    this.el.classList.remove("hidden");
+    const key = d ? `${d.scan.id}|${d.scan.state}` : sm.error ? "error" : "starting";
+    if (key !== this.#shell) { this.#shell = key; this.#renderShell(d); }
+    this.#renderLive(d);
+  }
+  #renderShell(d) {
+    const sm = this.similar;
+    if (!d) { this.el.innerHTML = `<h3>🔎 Find similar</h3>${sm.error ? `<div class="hint" style="color:var(--danger)">${esc(sm.error)}</div>` : `<div class="hint"><span class="spin"></span>Starting…</div>`}`; return; }
+    const sc = d.scan, head = `<h3>🔎 More like “${esc(sc.label)}” <button data-a="clear" class="ghost" title="Remove these results">Clear</button></h3>`;
+    if (["preparing", "running"].includes(sc.state))
+      this.el.innerHTML = `${head}<div class="simbar"><i></i></div><div class="hint" id="sim-live"></div><div class="btnrow" style="margin-top:8px"><button data-a="stop">Stop</button></div>`;
+    else if (sc.state === "error") this.el.innerHTML = `${head}<div class="hint" style="color:var(--danger)">${esc(sc.error || "The search failed")}</div>`;
+    else this.el.innerHTML = `${head}<div class="hint" id="sim-sum"></div><div id="sim-strict"></div><div id="sim-list" class="simlist"></div>`;
+  }
+  #renderLive(d) {
+    if (!d) return;
+    const sc = d.scan, el = this.el;
+    if (["preparing", "running"].includes(sc.state)) {
+      const p = sc.progress, bar = $(".simbar i", el), live = $("#sim-live", el); if (!bar) return;
+      bar.style.width = `${Math.max(3, p.pct || 0)}%`;
+      live.textContent = sc.state === "preparing" ? `Preparing the video… ${sc.stage}`
+        : !p.total_s ? "Starting the scan…" : `Looking through the video: ${fmtSpan(p.done_s)} of ${fmtSpan(p.total_s)} done${p.eta_s ? ` · about ${fmtSpan(p.eta_s)} left` : ""}`;
+      return;
+    }
+    if (sc.state !== "done") return;
+    const list = $("#sim-list", el); if (!list) return;
+    const n = d.scenes.length, left = d.scenes.filter(s => !s.verdict).length;
+    $("#sim-sum", el).innerHTML = n
+      ? `Found <b>${n} possible match${n === 1 ? "" : "es"}</b> (${fmtSpan(d.screen_time_s)} on screen). <b>Click one</b> to jump to it: the suggested box is drawn on the video in <span class="gold">gold</span>. ${left ? `${left} still to decide.` : "All decided."}`
+      : d.reference_screen_time_s > 0 ? `Nothing else like this: the only match is the track you started from (${fmtSpan(d.reference_screen_time_s)}).` : "No other matches found.";
+    const pr = d.presets, cur = this.similar.preset;
+    $("#sim-strict", el).innerHTML = pr ? `<div class="strict"><span>How strict?</span><div class="seg">${["strict", "balanced", "loose"].map(k =>
+      `<button data-a="${k}" class="${cur === k ? "on" : ""}" title="${{ strict: "Only close lookalikes", balanced: "Recommended", loose: "Also weaker guesses (more wrong ones)" }[k]}">${{ strict: "Strict", balanced: "Balanced", loose: "Loose" }[k]} <i>${pr[k].scenes}</i></button>`).join("")}</div></div>
+      <div class="hint tiny">Strict shows only close lookalikes. Loose adds weaker guesses (more wrong ones).${d.auto_threshold || d.thresholds?.low_confidence ? " This animal doesn't stand out much from the background, so check every result." : ""}</div>` : "";
+    const sel = this.similar.selected;
+    list.innerHTML = d.scenes.map((s, i) => {
+      const st = matchStrength(s.score, pr), on = sel && sel.start === s.start;
+      const verdict = s.verdict === "accept" ? `<span class="vd ok">✓ Added</span>` : s.verdict === "reject" ? `<span class="vd no">✕ Not it</span>` : "";
+      return `<div class="scene ${on ? "sel" : ""} ${s.verdict === "reject" ? "rej" : ""}" data-start="${s.start}" title="Click to jump here and see the suggested box">
+        ${s.best.thumb ? `<img alt="" src="data:image/jpeg;base64,${s.best.thumb}">` : `<div class="noimg"></div>`}
+        <div class="sc-main"><b>Possible match ${i + 1}</b><span>${fmtClock(s.start)} – ${fmtClock(s.end)} · ${fmtSpan(s.duration)}</span><span class="tone ${st.tone}">${st.text}</span></div>${verdict}</div>
+        ${on ? `<div class="scact"><div class="hint">The gold box on the video is the suggested “${esc(sc.label)}”. Is it right?</div>
+          <button data-a="add" class="primary" title="Add this box as a real label">✓ Add box</button>
+          <button data-a="track" title="Add it and let SAM follow it for up to 10 s">✦ Add &amp; track</button>
+          <button data-a="reject" title="Not the same animal">✕ Not it</button>
+          <button data-a="next" class="ghost">Skip →</button></div>` : ""}`;
+    }).join("");
   }
 }
 

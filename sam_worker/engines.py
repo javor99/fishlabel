@@ -25,6 +25,18 @@ class Engine(ABC):
         """Frame 0 of the clip is the clicked frame. Yield {"frame": i, "x","y","w","h","score"[, "end": True]}.
         Yield frame 0 as soon as it is known. Yield nothing if no object is found at the click."""
 
+    def detect(self, clip_dir: Path, n_frames: int, prompts: list[str]) -> dict:
+        """Every object matching `prompts` on every frame of the clip: {frame_idx: [{"box": [x,y,w,h] normalised, "prob": p}]}.
+        Used by the whole-video similarity scan. Engines that cannot do it raise."""
+        raise NotImplementedError
+
+
+def _arr(v):
+    import numpy as np
+    if v is None:
+        return np.zeros(0)
+    return np.asarray(v.detach().cpu().numpy() if hasattr(v, "detach") else v)
+
 
 def _fa3_usable(torch) -> bool:
     """sam3 defaults to FlashAttention-3, which only runs on Hopper (compute capability >= 9, e.g. H100)
@@ -114,6 +126,25 @@ class Sam3Engine(Engine):
         cb = [[min(max(x / width - cw / 2, 0), 1 - cw), min(max(y / height - ch / 2, 0), 1 - ch), cw, ch]]
         yield "area around your click", dict(bounding_boxes=cb, bounding_box_labels=[1]), True
 
+    def detect(self, clip_dir, n_frames, prompts):
+        """One SAM session per prompt: text prompt on frame 0, then a plain propagate runs the detector on every frame."""
+        p, out = self.p, {}
+        for name in prompts:
+            with self._amp():
+                sid = p.handle_request(dict(type="start_session", resource_path=str(clip_dir)))["session_id"]
+                p.handle_request(dict(type="add_prompt", session_id=sid, frame_index=0, text=name))
+            try:
+                stream = p.handle_stream_request(dict(type="propagate_in_video", session_id=sid))
+                for resp in self._stepwise(stream):
+                    o, f = resp["outputs"], resp["frame_index"]
+                    ids, boxes, probs = (_arr(o.get(k)) for k in ("out_obj_ids", "out_boxes_xywh", "out_probs"))
+                    for i in range(len(ids)):
+                        out.setdefault(f, []).append({"box": [float(v) for v in boxes[i]], "prob": float(probs[i]) if len(probs) > i else 1.0})
+            finally:
+                with self._amp():
+                    p.handle_request(dict(type="close_session", session_id=sid))
+        return out
+
     def track(self, clip_dir, n_frames, x, y, width, height, prompts=None, box=None):
         p = self.p
         names = [t.strip() for t in (prompts or []) if t and t.strip()] or [self.DEFAULT_PROMPT]
@@ -172,6 +203,9 @@ class FakeEngine(Engine):
     """STUB for UI development without a GPU. NOT SAM: returns a fixed-size box drifting right."""
     name = "FAKE (no model - dev stub)"
     device = "none"
+
+    def detect(self, clip_dir, n_frames, prompts):
+        return {i: [{"box": [0.4, 0.4, 0.2, 0.2], "prob": 0.9}] for i in range(n_frames)}
 
     def track(self, clip_dir, n_frames, x, y, width, height, prompts=None, box=None):
         import time

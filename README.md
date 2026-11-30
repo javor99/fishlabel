@@ -59,6 +59,20 @@ SAM runs in `sam_worker/` on a CUDA machine (see `sam_worker/README.md`); the we
 `FISHLABEL_SAM_URL=http://<gpu-host>:9000` and `FISHLABEL_SAM_TOKEN` (shared secret). Without it the feature is disabled. `app/domain/ports.py:ObjectTracker`
 is the seam - another model is one new adapter class.
 
+## Find similar (whole-video search)
+
+Select a track, press **🔎 Find similar**: the GPU worker samples the video every 1-10 s, SAM 3.1 proposes candidate
+objects, DINOv2 + BioCLIP embeddings score how much each looks like your track, and hits are merged into **scenes**
+(time range + seconds on screen, thumbnail, % match) with a sensitivity slider, accept / reject, and one-click ✦ track.
+Results persist (SQLite) and the scan keeps running if you close the page. Everything user-facing is screen time, never
+frame counts.
+
+Measured on the A100: ~8 sampled moments/s after a ~27 s warm-up -> 24 h sampled every 2 s ~ 1.5 h, every 5 s ~ 36 min.
+Limits (measured, see git history of this README's author notes): works for animals you can actually see (held-out lobster
+scene found, octopus: 0 false positives but only 2 of 5 s recalled); SAM's text detector sees almost none of the tiny murky
+fish on windfarm-01 (0-8% recall), so scenes of such animals are missed. The video must be on the worker
+(`<cache>/<video_id>.mp4`); FishLabel needs a video record with that id to show results.
+
 ## Tests
 
     PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 .venv/bin/python -m pytest      # backend unit + API integration (needs ffmpeg)

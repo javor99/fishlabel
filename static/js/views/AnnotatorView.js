@@ -1,5 +1,5 @@
 import { $, esc, fmtTime } from "../util.js";
-import { debounce, fmtSpan } from "../ui/format.js";
+import { debounce, fmtClock, fmtSpan } from "../ui/format.js";
 import { Toasts } from "../ui/Toasts.js";
 import { AnnotationStore } from "../domain/AnnotationStore.js";
 import { LabelCatalog } from "../domain/LabelCatalog.js";
@@ -14,7 +14,9 @@ import { KeyboardController } from "../annotator/KeyboardController.js";
 import { AutoSaver } from "../annotator/AutoSaver.js";
 import { SamAssist } from "../annotator/SamAssist.js";
 import { Enhancer } from "../annotator/Enhancer.js";
-import { LabelPanel, SelectionPanel, BoxListPanel, LabelEditor } from "../annotator/panels.js";
+import { LabelPanel, SelectionPanel, BoxListPanel, LabelEditor, SimilarPanel } from "../annotator/panels.js";
+import { SimilarSearch } from "../annotator/SimilarSearch.js";
+import { nearestMoment } from "../annotator/similarHelpers.js";
 
 const SHORTCUTS = [
   ["Space", "Play / pause"], ["← →", "Step one frame (Shift = 10)"], ["Home / End", "First / last frame"],
@@ -50,9 +52,11 @@ export class AnnotatorView {
     api.saveProgress(videoId, null).catch(() => {});       // marks "last opened"
   }
 
+  #announced = null;
+
   unmount() {
     this.dead = true; clearTimeout(this.retry); cancelAnimationFrame(this.raf);
-    this.assist?.dispose(); this.assist?.cancel();
+    this.assist?.dispose(); this.assist?.cancel(); this.similar?.dispose();
     if (this.player) this.persist?.flush(this.player.frame);
     this.saver?.flush(); this.saver?.dispose(); this.keys?.dispose(); this.ro?.disconnect(); this.player?.pause();
     document.removeEventListener("keydown", this.modalKey); document.removeEventListener("click", this.outside);
@@ -67,10 +71,11 @@ export class AnnotatorView {
     player.setSpeed(+$("#speed").value);
     const enhancer = new Enhancer(vidEl);
     const assist = this.assist = new SamAssist({ api: this.api, store, selection, labels, videoId: video.id, fps: video.fps, getPrompt: () => $("#sam-prompt")?.value.trim() });
+    const similar = this.similar = new SimilarSearch({ api: this.api, videoId: video.id, fps: video.fps });
     const ctx = { store, viewport, selection, labels, player, assist };
     const interaction = new InteractionController(cv, ctx);
     const commands = new Commands({ ...ctx });
-    this.stage = new StageRenderer({ canvas: cv, video: vidEl, interaction, ...ctx });
+    this.stage = new StageRenderer({ canvas: cv, video: vidEl, interaction, similar, ...ctx });
     this.timeline = new Timeline(tl, { store, player, tip: $("#tltip"), labels });
     this.saver = new AutoSaver({ api: this.api, videoId: video.id, store, onStatus: (t, bad) => this.#status(t, bad) });
     this.keys = new KeyboardController({ commands, player, store, interaction, labels, onHelp: () => this.#help(), onLanes: () => this.toggleLanes?.(),
@@ -80,7 +85,23 @@ export class AnnotatorView {
     const editor = new LabelEditor(this.modal, { api: this.api, labels, store, player });
     const panels = [
       new LabelPanel($("#labs"), { ...ctx, commands, onEdit: () => editor.open() }),
-      new SelectionPanel($("#selsec"), { ...ctx, commands }),
+      new SelectionPanel($("#selsec"), { ...ctx, commands, similar, canSearch: () => assist.available, duration: video.duration }),
+      this.simPanel = new SimilarPanel($("#simcard"), { similar,
+        onSelect: s => { player.pause(); player.seek(s.frame); selection.clear(); },       // jump; the gold suggested box appears on the video
+        onAdd: s => {                                                                   // keep the suggested box as a real label
+          const m = nearestMoment(s, s.best.t), b = m.box, label = similar.scan.scan.label;
+          const box = store.create(Math.round(m.t * video.fps), { x: b[0], y: b[1], w: b[2], h: b[3] }, label);
+          selection.set(box.track); similar.mark(s, "accept");
+          Toasts.show(`Added “${label}” at ${fmtClock(m.t)}. Use “Add & track” to follow it for up to 10 s`, { kind: "ok", ms: 3200 });
+          const n = similar.advance(); if (n) player.seek(n.frame);
+        },
+        onTrack: s => {                                                                 // add it AND let SAM follow it
+          if (assist.busy) return Toasts.show("SAM is busy — wait for the current track to finish", { kind: "info" });
+          const b = s.best.box, name = (similar.scan.scan.label || "").toLowerCase().replace(/\s*\(.*\)/, "").trim();
+          similar.mark(s, "accept"); player.seek(s.frame);
+          assist.requestAt(s.frame, { x: b[0] + b[2] / 2, y: b[1] + b[3] / 2 }, { prompt: name || "sea creature", label: similar.scan.scan.label });
+        },
+        onReject: s => { similar.mark(s, "reject"); const n = similar.advance(); if (n) player.seek(n.frame); } }),
       new BoxListPanel($("#blist"), ctx),
     ];
     const chips = () => {
@@ -96,6 +117,18 @@ export class AnnotatorView {
     player.on("frame", f => { refresh(); this.persist(f); });
     player.on("playstate", p => { $("#b-play").textContent = p ? "⏸" : "▶"; });
     refresh(); chips();
+    similar.on("change", () => {                                              // scenes -> timeline lane
+      const d = similar.scan, ok = d && d.scan.state === "done" && d.scenes.length;
+      this.timeline.setOverlay(ok ? { label: `≈ ${d.scan.label.replace(/\s*\(.*\)/, "")}`, color: "#ffd166",
+        spans: d.scenes.map(s => [Math.round(s.start * video.fps), Math.round(s.end * video.fps), s.verdict, s.start === similar.selectedStart]) } : null);
+      if (d && d.scan.state === "done" && this.#announced !== d.scan.id) {
+        this.#announced = d.scan.id;
+        const first = d.scenes.find(s => !s.verdict);
+        if (first && !similar.selected) { similar.select(first); player.seek(first.frame); }          // go straight to the first suggestion
+        Toasts.show(d.scenes.length ? `Found ${d.scenes.length} possible match${d.scenes.length === 1 ? "" : "es"} (${fmtSpan(d.screen_time_s)} on screen) — check the gold box` : "Search done: nothing else like this", { kind: "ok" });
+      }
+    });
+    similar.init();
 
     // ----- SAM / Magic click card
     const samBtn = $("#b-sam"), samMsg = $("#sam-msg"), pr = $("#sam-prompt"), bar = $("#sam-bar i"); let hideT;
@@ -227,6 +260,7 @@ export class AnnotatorView {
             <div class="btnrow" style="margin-top:8px" id="sam-info"></div><div class="prep" id="sam-prep"></div></section>
           <section class="card2 glass"><h3>Species <button id="b-labels">Edit</button></h3><div id="labs"></div><div class="spec2" id="spec" style="margin-top:10px"></div></section>
           <section class="card2 glass" id="selsec"></section>
+          <section class="card2 glass hidden" id="simcard"></section>
           <section class="card2 glass"><h3>In this frame</h3><div class="blist" id="blist"></div></section>
           <section class="card2 glass"><h3>Tracking tools</h3>
             <div class="btnrow"><button id="b-copyprev" title="C">Copy from previous</button><button id="b-bake">Fill in-between</button></div>

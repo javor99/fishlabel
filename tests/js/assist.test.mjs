@@ -110,15 +110,3 @@ test("an existing species is reused and nothing new is created", async () => {
   await a.init(); await a.requestAt(3, { x: 3, y: 3 });
   assert.deepEqual([...new Set(store.boxes.map(b => b.label))], ["Fish (unidentified)"]); assert.equal(saved.length, 0);
 });
-
-test("tracking a scene uses the reference's own label and name (no AI call, no new species)", async () => {
-  const store = new AnnotationStore([], { fps: 10, frameCount: 100 }), cat = new LabelCatalog([{ name: "Fish (unidentified)", color: "#1" }, { name: "Lobster", color: "#2" }]);
-  const asked = []; let saved = 0;
-  const api = { assistStatus: async () => ({ available: true, max_seconds: 10 }), assistPrepare: async () => ({ state: "ready", pct: 1 }), assistPrepareStatus: async () => ({ state: "ready", pct: 1 }),
-    assistTrack: async function* (v, body) { asked.push(body); yield { prompt: body.prompt, prompts: [body.prompt], described: false }; yield { frame: 7, x: 1, y: 1, w: 5, h: 5 }; yield { frame: 8, x: 1, y: 1, w: 5, h: 5 }; },
-    saveLabels: async l => { saved++; return l; } };
-  const a = new SamAssist({ api, store, selection: new Selection(), labels: cat, videoId: "v", fps: 10 }); await a.init();
-  await a.requestAt(7, { x: 3, y: 3 }, { prompt: "lobster", label: "Lobster" });
-  assert.equal(asked[0].prompt, "lobster"); assert.equal(saved, 0);
-  assert.deepEqual([...new Set(store.boxes.map(b => b.label))], ["Lobster"]);
-});

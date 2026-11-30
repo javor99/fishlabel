@@ -274,3 +274,31 @@ aside{width:330px;overflow-y:auto;display:flex;flex-direction:column;gap:10px;pa
 @media(max-width:900px){.main{flex-direction:column}aside{width:auto;max-height:42vh}}
 @media(prefers-reduced-motion:reduce){*{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}}
 
+/* ---------- similar scenes ---------- */
+.simfind{display:flex;gap:6px;align-items:center;margin-top:8px}
+.simfind button{flex:1}
+.simbar{height:6px;border-radius:6px;background:rgba(255,255,255,.1);overflow:hidden;margin:6px 0}
+.simbar i{display:block;height:100%;width:3%;background:linear-gradient(90deg,var(--sun),var(--coral));border-radius:6px;transition:width .6s;box-shadow:0 0 12px var(--sun)}
+.gold{color:var(--sun);font-weight:600}
+.strict{display:flex;align-items:center;gap:8px;margin:10px 0 4px;font-size:12px;color:var(--dim)}
+.strict .seg{flex:1}
+.strict .seg button{flex:1;padding:4px 6px;font-size:12px}
+.strict .seg i{font-style:normal;margin-left:4px;color:var(--faint);font-size:11px}
+.strict .seg button.on i{color:var(--text)}
+.hint.tiny{font-size:11px;color:var(--faint)}
+.simlist{display:flex;flex-direction:column;gap:6px;margin-top:10px;max-height:420px;overflow-y:auto}
+.scene{position:relative;display:flex;align-items:center;gap:10px;padding:7px;border-radius:12px;border:1px solid var(--stroke);background:rgba(4,16,28,.45);cursor:pointer;transition:.15s}
+.scene:hover{border-color:var(--stroke2);background:rgba(20,54,80,.45)}
+.scene.sel{border-color:var(--sun);background:rgba(255,209,102,.08);box-shadow:0 0 0 1px rgba(255,209,102,.35)}
+.scene.rej{opacity:.38}
+.scene img,.scene .noimg{width:62px;height:46px;object-fit:cover;border-radius:8px;flex:none;background:#02101b}
+.sc-main{display:flex;flex-direction:column;min-width:0;flex:1;font-size:13px;line-height:1.3}
+.sc-main span{font-size:12px;color:var(--dim)}
+.sc-main .tone{font-weight:600}
+.tone.strong{color:var(--lime)}.tone.likely{color:var(--sun)}.tone.weak{color:var(--coral)}
+.vd{font-size:11px;font-weight:600;padding:1px 8px;border-radius:999px;white-space:nowrap}
+.vd.ok{background:rgba(124,247,176,.16);color:var(--lime)}.vd.no{background:rgba(255,107,129,.14);color:var(--coral)}
+.scact{display:flex;flex-wrap:wrap;gap:6px;padding:8px 6px 10px;margin-top:-2px}
+.scact .hint{flex-basis:100%;color:var(--text)}
+.scact button{flex:1 1 44%;min-width:0;padding:7px 8px;font-size:12px}
+.scact button.ghost{flex:1 1 100%}

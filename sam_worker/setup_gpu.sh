@@ -12,7 +12,7 @@ pip install -q --break-system-packages uv 2>/dev/null || pip install -q uv
 source .venv-sam/bin/activate
 uv pip install torch==2.10.0 torchvision --index-url https://download.pytorch.org/whl/cu128
 [ -d sam3_repo ] || git clone -q https://github.com/facebookresearch/sam3.git sam3_repo   # not ./sam3: it would shadow the package
-uv pip install -e ./sam3_repo fastapi "uvicorn[standard]" numpy pydantic "huggingface_hub[cli]" einops ninja pycocotools psutil
+uv pip install -e ./sam3_repo fastapi "uvicorn[standard]" numpy pydantic "huggingface_hub[cli]" einops ninja pycocotools psutil transformers pillow open_clip_torch   # last three: "find similar" (DINOv2 + BioCLIP)
 hf auth login --token "$HF_TOKEN"
 python -c "import torch;print('CUDA:',torch.cuda.is_available(), torch.cuda.get_device_name(0))"
 echo "starting worker on :9000 (first start downloads ~3.5 GB)"
