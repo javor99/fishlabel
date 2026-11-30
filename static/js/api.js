@@ -1,4 +1,6 @@
 /** All HTTP knowledge lives here; the rest of the app talks to this class. */
+import { readNdjson } from "./annotator/NdjsonReader.js";
+
 export class ApiClient {
   async #json(url, { method = "GET", body } = {}) {
     const r = await fetch(url, body === undefined ? { method } : { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
@@ -18,6 +20,15 @@ export class ApiClient {
   saveLabels(labels) { return this.#json("/api/labels", { method: "PUT", body: labels }); }
   saveProgress(id, frame) { return this.#json(`/api/videos/${id}/progress`, { method: "PATCH", body: { frame } }); }
   activity(limit = 30) { return this.#json(`/api/activity?limit=${limit}`); }
+  assistPrepare(id) { return this.#json(`/api/videos/${id}/assist/prepare`, { method: "POST" }); }
+  assistPrepareStatus(id) { return this.#json(`/api/videos/${id}/assist/prepare`); }
+  assistStatus() { return this.#json("/api/assist/status"); }
+  /** Stream of boxes: first = clicked frame, then following frames. Throws on HTTP errors. */
+  async *assistTrack(videoId, click, signal) {
+    const r = await fetch(`/api/videos/${videoId}/assist/track`, { method: "POST", signal, headers: { "Content-Type": "application/json" }, body: JSON.stringify(click) });
+    if (!r.ok) { let m = r.statusText; try { m = (await r.json()).detail ?? m; } catch { /* not json */ } throw new Error(m); }
+    yield* readNdjson(r);
+  }
   videoUrl(id) { return `/media/${id}/video.mp4`; }
   thumbUrl(id) { return `/media/${id}/thumb.jpg`; }
   exportUrl(id, fmt) { return `/api/videos/${id}/export.${fmt}`; }

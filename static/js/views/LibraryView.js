@@ -13,6 +13,7 @@ const SCHOOL = [ // [width, top%, opacity, duration s, delay s, colour]
 const EVENT = {
   uploaded: { icon: "⬆", c: "var(--aqua)", text: e => `Uploaded ${name(e)}` },
   annotated: { icon: "✎", c: "var(--teal)", text: e => `Annotated ${name(e)} ${annotatedDetail(e.detail)}` },
+  sam_track: { icon: "✦", c: "var(--violet)", text: e => `SAM tracked “${esc(e.detail.prompt || "object")}” in ${name(e)}` },
   exported: { icon: "⇩", c: "var(--sun)", text: e => `Exported ${name(e)} as ${esc((e.detail.format || "").toUpperCase())}` },
   renamed: { icon: "✐", c: "var(--dim)", text: e => `Renamed “${esc(e.detail.from)}” → ${name(e)}` },
   deleted: { icon: "🗑", c: "var(--coral)", text: e => `Deleted ${name(e)}` },
@@ -23,7 +24,7 @@ function annotatedDetail(d) {
   if (d.seconds) p.push(`+${fmtSpan(d.seconds)} labelled`); else if (d.added) p.push("added labels");
   if (d.removed_seconds) p.push(`−${fmtSpan(d.removed_seconds)}`); else if (d.removed) p.push("removed labels");
   if (d.edited) p.push("adjusted");
-  if (d.auto_seconds) p.push(`${fmtSpan(d.auto_seconds)} auto-labelled ✦`); else if (d.auto) p.push("auto-labelled ✦");
+  if (d.auto_seconds) p.push(`${fmtSpan(d.auto_seconds)} by SAM ✦`); else if (d.auto) p.push("by SAM ✦");
   return p.length ? `<span class="dim">· ${p.join(" · ")}</span>` : "";
 }
 
@@ -41,7 +42,7 @@ export class LibraryView {
       <section class="hero">
         <div class="swim">${SCHOOL.map(([w, t, o, d, dl, c]) => `<div class="fish" style="--w:${w}px;top:${t}%;--o:${o};--t:${d}s;--d:${dl}s;color:${c}">${FISH}</div>`).join("")}</div>
         <h1>Label the <em>deep</em>,<br>one click at a time.</h1>
-        <p>Upload underwater footage, then draw and label every fish, coral and creature frame by frame. Everything you do is saved here.</p>
+        <p>Upload underwater footage, click any fish, coral or octopus — AI names it, SAM 3.1 outlines and follows it. Everything you do is saved here.</p>
         <div class="cta"><button class="primary" id="upbtn">⬆ Upload video</button><button id="tourbtn" class="ghost">Browse library ↓</button></div>
       </section>
       <div class="stats" id="stats"></div>
@@ -111,7 +112,7 @@ export class LibraryView {
   #renderStats() {
     const v = this.videos, sum = k => v.reduce((a, x) => a + (x[k] || 0), 0), secs = v.reduce((a, x) => a + (x.duration || 0), 0);
     const tiles = [["🎞", "Videos", v.length, "var(--aqua)"], ["⏱", "Footage", null, "var(--sea)", fmtSpan(secs)],
-                   ["▢", "Time labelled", null, "var(--teal)", fmtSpan(sum("labelled_seconds"))], ["✦", "Auto-labelled", null, "var(--violet)", fmtSpan(sum("auto_seconds"))]];
+                   ["▢", "Time labelled", null, "var(--teal)", fmtSpan(sum("labelled_seconds"))], ["✦", "Tracked by SAM", null, "var(--violet)", fmtSpan(sum("auto_seconds"))]];
     $("#stats").innerHTML = tiles.map(([i, l, n, c, txt]) => `<div class="stat glass" style="--c:${c}"><span class="i">${i}</span><div class="n">${txt ?? 0}</div><div class="l">${l}</div></div>`).join("");
     if (this.first) document.querySelectorAll("#stats .n").forEach((el, i) => { if (tiles[i][2] !== null) countUp(el, tiles[i][2]); });
     else document.querySelectorAll("#stats .n").forEach((el, i) => { if (tiles[i][2] !== null) el.textContent = tiles[i][2].toLocaleString(); });
@@ -164,7 +165,7 @@ export class LibraryView {
         ${ready ? `<img src="${this.api.thumbUrl(v.id)}" alt="" loading="lazy"><span class="dur">${dur(v.duration)}</span>${v.last_opened ? `<div class="where"><i style="width:${pct}%"></i></div>` : ""}`
           : v.status === "processing" ? `<div class="state shimmer"><span><span class="spin"></span>Processing…</span></div>` : `<div class="state" style="color:var(--danger)">Processing failed</div>`}</a>
       <div class="bd"><div class="nm" title="${esc(v.name)}">${esc(v.name)}</div>
-        ${ready ? `<div class="meta"><span class="pill">${v.width}×${v.height}</span><span class="pill">${v.fps.toFixed(0)} fps</span><span class="pill">${fmtSpan(v.labelled_seconds)} labelled</span>${v.auto_seconds ? `<span class="pill" style="color:var(--violet)" title="auto-labelled">✦ ${fmtSpan(v.auto_seconds)}</span>` : ""}</div>${this.#chips(v)}` : ""}
+        ${ready ? `<div class="meta"><span class="pill">${v.width}×${v.height}</span><span class="pill">${v.fps.toFixed(0)} fps</span><span class="pill">${fmtSpan(v.labelled_seconds)} labelled</span>${v.auto_seconds ? `<span class="pill" style="color:var(--violet)" title="tracked by SAM">✦ ${fmtSpan(v.auto_seconds)}</span>` : ""}</div>${this.#chips(v)}` : ""}
         ${v.status === "error" ? `<div class="pill err" title="${esc(v.error)}">${esc((v.error || "").slice(0, 70))}</div>` : ""}
         <div class="row">${ready ? `<a href="#/v/${v.id}" style="flex:1;display:flex"><button class="primary" style="flex:1">${v.n_boxes ? "Continue" : "Annotate"}</button></a>` : ""}
           <button data-act="rename" class="icon ghost" title="Rename">✎</button><button class="danger icon ghost" data-act="del" title="Delete">🗑</button></div></div></div>`;

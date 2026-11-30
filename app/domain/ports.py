@@ -5,7 +5,10 @@ from abc import ABC, abstractmethod
 from pathlib import Path
 from typing import AsyncIterator, Optional
 
-from .models import ActivityEvent, Box, ExportContext, ExportResult, Label, Video, VideoMeta
+from typing import Iterator
+
+from .models import (ActivityEvent, Box, Description, ExportContext, ExportResult, Label, TrackedBox, TrackerStatus,
+                     TrackNote, TrackRequest, Video, VideoMeta)
 
 
 class VideoRepository(ABC):
@@ -47,6 +50,8 @@ class MediaStorage(ABC):
     @abstractmethod
     def thumbnail_file(self, video_id: str) -> Path: ...
     @abstractmethod
+    def proxy_file(self, video_id: str) -> Path: ...
+    @abstractmethod
     def delete(self, video_id: str) -> None: ...
 
 
@@ -55,7 +60,14 @@ class VideoProcessor(ABC):
     @abstractmethod
     def process(self, source: Path, video_out: Path, thumb_out: Path) -> VideoMeta: ...
     @abstractmethod
+    def make_proxy(self, video: Path, out: Path, max_side: int) -> None:
+        """Small, lightweight copy (same frames, lower resolution) for shipping to a remote GPU."""
+    @abstractmethod
     def extract_frame_jpeg(self, video: Path, time_s: float) -> bytes: ...
+    @abstractmethod
+    def extract_preview_jpeg(self, video: Path, time_s: float, mark: Optional[tuple[float, float]] = None,
+                             max_side: int = 1024) -> bytes:
+        """Downscaled frame; `mark` = (x, y) in source pixels gets a visible square drawn on it."""
 
 
 class Exporter(ABC):
@@ -64,6 +76,36 @@ class Exporter(ABC):
 
     @abstractmethod
     def export(self, ctx: ExportContext) -> ExportResult: ...
+
+
+class ObjectTracker(ABC):
+    """Click-to-box + short-term tracking (e.g. SAM 3.1). Implementations may be remote."""
+    configured = True        # False => feature disabled (no backend set up)
+
+    @abstractmethod
+    def status(self) -> TrackerStatus: ...
+
+    def prepare(self, video_id: str, video_path: str, on_progress=None) -> None:
+        """Make the video available to the tracker ahead of time (e.g. upload it). Idempotent. Default: nothing."""
+
+    @abstractmethod
+    def track(self, request: TrackRequest) -> Iterator[TrackedBox | TrackNote]:
+        """Yield TrackNote progress messages while searching, then the box on the clicked frame, then following frames."""
+
+
+class ObjectDescriber(ABC):
+    """Names the object under a click so an open-vocabulary model (SAM) can find it. May be an external service."""
+    @abstractmethod
+    def status(self) -> dict: ...
+
+    @property
+    @abstractmethod
+    def available(self) -> bool: ...
+
+    @abstractmethod
+    def describe(self, image_jpeg: bytes, x: float, y: float, width: int, height: int) -> Description:
+        """image has the click marked; x,y,width,height are in source pixels.
+        Returns 1-3 short names (most specific first) and, if the model can, a tight box around the object."""
 
 
 class ActivityRepository(ABC):

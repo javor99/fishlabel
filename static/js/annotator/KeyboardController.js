@@ -20,7 +20,8 @@ export class KeyboardController {
       [e => e.key.toLowerCase() === "e", () => this.c.toggleEndOfTrack()],
       [e => e.key === "?", () => this.onHelp()],
       [e => e.key.toLowerCase() === "l", () => this.onLanes()],
-      [e => e.key === "Escape", () => this.c.selection.clear()],
+      [e => e.key === "Escape", () => { this.c.assist?.cancel(); this.c.selection.clear(); }],
+      [e => e.key.toLowerCase() === "s", () => this.c.assist?.toggle()],
       [e => e.key === "Tab", e => this.c.cycleSelection(e.shiftKey ? -1 : 1)],
     ];
     this.modBindings = [

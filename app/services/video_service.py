@@ -89,6 +89,20 @@ class VideoService:
         self.videos.delete(video_id)
         self.annotations.delete(video_id)
 
+    PROXY_MAX_SIDE = 1280
+    PROXY_MIN_BYTES = 40_000_000
+
+    def ensure_proxy(self, video_id: str) -> Path:
+        """A light copy for the remote GPU. Reuses the original when it is already small."""
+        v, original = self.get(video_id), self.media_path(video_id, "video")
+        proxy = self.storage.proxy_file(video_id)
+        if proxy.exists():
+            return proxy
+        if max(v.width or 0, v.height or 0) <= self.PROXY_MAX_SIDE and original.stat().st_size < self.PROXY_MIN_BYTES:
+            return original
+        self.processor.make_proxy(original, proxy, self.PROXY_MAX_SIDE)
+        return proxy
+
     def media_path(self, video_id: str, kind: str) -> Path:
         p = self.storage.video_file(video_id) if kind == "video" else self.storage.thumbnail_file(video_id)
         if not p.exists():

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
 from enum import Enum
+from typing import Iterator
 from typing import Optional
 
 from pydantic import BaseModel, Field
@@ -76,7 +77,7 @@ class Box(BaseModel):
     h: float = Field(ge=0)
     note: Optional[str] = None
     end: Optional[bool] = None
-    auto: Optional[bool] = None   # machine-made box (needs human review)
+    auto: Optional[bool] = None   # produced by the assisted tracker (needs human review)
 
 
 @dataclass
@@ -85,11 +86,11 @@ class VideoSummary:
     n_boxes: int = 0
     n_frames_annotated: int = 0
     n_tracks: int = 0
-    n_auto: int = 0                                   # machine-made boxes
+    n_auto: int = 0                                   # boxes made by the assisted tracker
     labels: dict = field(default_factory=dict)        # species -> box count
     label_seconds: dict = field(default_factory=dict)  # species -> seconds on screen
     labelled_seconds: float = 0.0                     # time with at least one box
-    auto_seconds: float = 0.0                         # time with a machine-made box
+    auto_seconds: float = 0.0                         # time with a SAM-made box
 
     def to_dict(self) -> dict:
         return {**self.video.to_dict(), "n_boxes": self.n_boxes, "n_frames_annotated": self.n_frames_annotated,
@@ -121,3 +122,64 @@ class ExportResult:
     content: bytes
     media_type: str
     filename: str
+
+
+@dataclass
+class TrackRequest:
+    """Ask a tracker to segment the object under a point and follow it forward."""
+    video_id: str
+    video_path: str
+    frame: int
+    x: float                     # click position in source-video pixels
+    y: float
+    width: int
+    height: int
+    fps: float
+    max_frames: int              # frames to follow *after* the clicked one
+    prompts: list = field(default_factory=list)   # names to try in order, e.g. ["orange clownfish", "clownfish", "fish"]
+    box: Optional[tuple] = None   # AI's tight box around the clicked object: normalised (x, y, w, h)
+
+    @property
+    def prompt(self) -> Optional[str]:
+        return self.prompts[0] if self.prompts else None
+
+
+@dataclass
+class TrackedBox:
+    frame: int
+    x: float
+    y: float
+    w: float
+    h: float
+    score: Optional[float] = None
+    end: bool = False            # object lost after this frame
+
+
+@dataclass
+class TrackerStatus:
+    available: bool
+    model: Optional[str] = None
+    device: Optional[str] = None
+    detail: Optional[str] = None
+
+
+@dataclass
+class TrackSession:
+    """What a click produced: the text prompt SAM used (typed or AI-described) and the box stream."""
+    prompt: str                  # primary name
+    described: bool              # True if an AI model named the object (frame was sent to it)
+    boxes: "Iterator[TrackedBox]"
+    prompts: list = field(default_factory=list)
+
+
+@dataclass
+class TrackNote:
+    """Progress message from a tracker while it searches (e.g. "trying 'animal'")."""
+    text: str
+
+
+@dataclass
+class Description:
+    """What the AI says is under the click: names (specific -> broad) and a tight box (normalised xywh)."""
+    names: list
+    box: Optional[tuple] = None

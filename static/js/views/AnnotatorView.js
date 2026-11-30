@@ -12,12 +12,13 @@ import { InteractionController } from "../annotator/InteractionController.js";
 import { Commands } from "../annotator/Commands.js";
 import { KeyboardController } from "../annotator/KeyboardController.js";
 import { AutoSaver } from "../annotator/AutoSaver.js";
+import { SamAssist } from "../annotator/SamAssist.js";
 import { Enhancer } from "../annotator/Enhancer.js";
 import { LabelPanel, SelectionPanel, BoxListPanel, LabelEditor } from "../annotator/panels.js";
 
 const SHORTCUTS = [
   ["Space", "Play / pause"], ["← →", "Step one frame (Shift = 10)"], ["Home / End", "First / last frame"],
-  ["L", "Timeline: one lane per species"], ["Esc", "Deselect"], ["1–9", "Pick species (relabels selection)"],
+  ["S", "Toggle Magic click (SAM)"], ["L", "Timeline: one lane per species"], ["Esc", "Stop tracking · deselect"], ["1–9", "Pick species (relabels selection)"],
   ["D", "Copy box to next frame"], ["C", "Copy boxes from previous frame"], ["E", "Mark end of track"],
   ["Tab", "Select next box"], ["Del", "Delete box (Shift = whole track)"], ["Ctrl Z", "Undo (Shift = redo)"],
   ["Wheel", "Zoom · right-drag or Space-drag to pan"], ["0", "Reset zoom"], ["?", "This help"],
@@ -45,11 +46,13 @@ export class AnnotatorView {
     this.#renderShell();
     this.#wire(video, boxes, labelList);
     this.#loop();
+    this.assist.init();
     api.saveProgress(videoId, null).catch(() => {});       // marks "last opened"
   }
 
   unmount() {
     this.dead = true; clearTimeout(this.retry); cancelAnimationFrame(this.raf);
+    this.assist?.dispose(); this.assist?.cancel();
     if (this.player) this.persist?.flush(this.player.frame);
     this.saver?.flush(); this.saver?.dispose(); this.keys?.dispose(); this.ro?.disconnect(); this.player?.pause();
     document.removeEventListener("keydown", this.modalKey); document.removeEventListener("click", this.outside);
@@ -63,7 +66,8 @@ export class AnnotatorView {
     const player = this.player = new Player(vidEl, { fps: video.fps, frameCount: video.frames, startFrame: video.last_frame || 0 });
     player.setSpeed(+$("#speed").value);
     const enhancer = new Enhancer(vidEl);
-    const ctx = { store, viewport, selection, labels, player };
+    const assist = this.assist = new SamAssist({ api: this.api, store, selection, labels, videoId: video.id, fps: video.fps, getPrompt: () => $("#sam-prompt")?.value.trim() });
+    const ctx = { store, viewport, selection, labels, player, assist };
     const interaction = new InteractionController(cv, ctx);
     const commands = new Commands({ ...ctx });
     this.stage = new StageRenderer({ canvas: cv, video: vidEl, interaction, ...ctx });
@@ -92,6 +96,37 @@ export class AnnotatorView {
     player.on("frame", f => { refresh(); this.persist(f); });
     player.on("playstate", p => { $("#b-play").textContent = p ? "⏸" : "▶"; });
     refresh(); chips();
+
+    // ----- SAM / Magic click card
+    const samBtn = $("#b-sam"), samMsg = $("#sam-msg"), pr = $("#sam-prompt"), bar = $("#sam-bar i"); let hideT;
+    try { pr.value = localStorage.getItem("fl_sam_prompt2") || ""; } catch { /* private mode */ }
+    pr.oninput = () => { try { localStorage.setItem("fl_sam_prompt2", pr.value); } catch { /* ignore */ } };
+    assist.on("state", s => {
+      const ai = assist.info?.describer?.enabled ? assist.info.describer.model : null;
+      samBtn.disabled = !assist.available; samBtn.classList.toggle("primary", assist.enabled); samBtn.setAttribute("aria-checked", assist.enabled);
+      pr.placeholder = ai ? "auto — AI names what you click" : "what to look for (fish, coral…)";
+      $("#sam-info").innerHTML = assist.available
+        ? `<span class="pill">${esc(assist.info.model || "SAM")} · ${esc(assist.info.device || "")}</span>${ai ? `<span class="pill" title="Frames you click are sent to OpenAI to name the object. Type a word to keep frames local.">✦ AI naming · ${esc(ai)}</span>` : `<span class="pill">manual prompt</span>`}`
+        : `<span class="pill err">${esc(assist.info?.detail || "SAM worker offline")}</span>`;
+      const what = s.prompt ? ` “${s.prompt}”${s.described ? " ✦AI" : ""}` : "";
+      const STAGE = { starting: "Starting…", describing: "Asking AI what this is…", finding: s.detail ? `${s.detail[0].toUpperCase()}${s.detail.slice(1)}${/^trying/.test(s.detail) ? "…" : ""}` : `SAM is finding${what || " it"}…`,
+        uploading: `Sending the video to the GPU… ${Math.round(100 * (s.pct || 0))}% (only the first time)` };
+      const text = s.phase === "waiting" ? (STAGE[s.stage] || "Working…")
+        : s.phase === "tracking" ? `Tracking${what} · ${fmtSpan(s.seconds)} of ${fmtSpan(s.totalSeconds)} · Esc to stop` : s.phase === "error" ? s.message : (s.message || "");
+      samMsg.textContent = text; samMsg.classList.toggle("bad", s.phase === "error");
+      clearTimeout(hideT); samMsg.classList.toggle("on", !!text);
+      if (s.phase === "idle" && text) hideT = setTimeout(() => samMsg.classList.remove("on"), 3200);
+      bar.style.width = s.phase === "tracking" ? `${100 * s.count / s.total}%` : s.phase === "waiting" ? "6%" : "0";
+      if (s.phase === "idle" && s.message && /tracked/.test(s.message)) Toasts.show(s.message, { kind: "ok" });
+      if (s.phase === "error") Toasts.show(s.message, { kind: "err", ms: 6500 });
+    });
+    samBtn.onclick = () => assist.toggle();
+    assist.on("prep", st => {                                  // background "light copy -> GPU" status
+      const el = $("#sam-prep"); if (!el) return;
+      el.className = "prep " + (st.state === "ready" ? "ok" : st.state === "error" ? "bad" : "busy");
+      el.textContent = st.state === "ready" ? "Video ready on the GPU" : st.state === "error" ? `Couldn't prepare video: ${st.detail}`
+        : `Preparing video for SAM… ${st.detail}${st.pct ? ` ${Math.round(100 * st.pct)}%` : ""}`;
+    });
 
     // ----- toolbar
     const on = (id, fn) => $(id).onclick = fn;
@@ -159,7 +194,7 @@ export class AnnotatorView {
         <a href="#/" class="btn back">← Library</a>
         <h2 id="title" title="Click to rename" style="cursor:text">${esc(v.name)}</h2>
         <span class="dim" style="font-size:12px">${v.width}×${v.height} · ${v.fps.toFixed(2)} fps</span>
-        <div class="mini"><span class="pill" id="c-boxes"></span><span class="pill" id="c-tracks"></span><span class="pill hidden" id="c-auto" style="color:var(--violet)" title="Auto-labelled — review these"></span></div>
+        <div class="mini"><span class="pill" id="c-boxes"></span><span class="pill" id="c-tracks"></span><span class="pill hidden" id="c-auto" style="color:var(--violet)" title="Boxes made by SAM — review them"></span></div>
         <span class="spacer"></span><span id="save" class="status">Saved ✓</span>
         <div class="menu" id="expmenu"><button id="b-export" class="primary">⇩ Export</button>
           <div class="pop">${EXPORTS.map(([k, n, s]) => `<button data-exp="${k}">${n}<small>${s}</small></button>`).join("")}</div></div>
@@ -168,7 +203,7 @@ export class AnnotatorView {
       <div class="main">
         <div class="left">
           <div class="stagebox"><div id="stage"><video id="vid" playsinline preload="auto" src="${this.api.videoUrl(v.id)}"></video><canvas id="cv"></canvas></div>
-            <div id="zl" class="hud"></div></div>
+            <div id="sam-msg" class="hud"></div><div id="zl" class="hud"></div></div>
           <div class="tlwrap"><div class="tlscroll"><canvas id="tl"></canvas></div><div id="tltip"></div></div>
           <div class="enh glass hidden" id="enh">Brightness <input type="range" id="eb" min=".5" max="2.5" step=".05">
             Contrast <input type="range" id="ec" min=".5" max="3" step=".05"> Saturation <input type="range" id="es" min="0" max="3" step=".05">
@@ -185,6 +220,11 @@ export class AnnotatorView {
           </div>
         </div>
         <aside>
+          <section class="card2 glass magic"><h3>✦ Magic click <button id="b-sam" class="sw2" role="switch" aria-checked="false" title="Toggle (S)" disabled></button></h3>
+            <input id="sam-prompt" maxlength="80" placeholder="auto">
+            <div id="sam-bar"><i></i></div>
+            <div class="hint">Click any fish, coral or creature. AI names it, SAM outlines it and follows it up to 10 s. Drag to draw by hand instead.</div>
+            <div class="btnrow" style="margin-top:8px" id="sam-info"></div><div class="prep" id="sam-prep"></div></section>
           <section class="card2 glass"><h3>Species <button id="b-labels">Edit</button></h3><div id="labs"></div><div class="spec2" id="spec" style="margin-top:10px"></div></section>
           <section class="card2 glass" id="selsec"></section>
           <section class="card2 glass"><h3>In this frame</h3><div class="blist" id="blist"></div></section>

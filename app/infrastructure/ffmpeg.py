@@ -49,6 +49,29 @@ class FfmpegVideoProcessor(VideoProcessor):
                 break
         return meta
 
+    def make_proxy(self, video: Path, out: Path, max_side: int = 1280) -> None:
+        tmp = out.with_suffix(".part.mp4")
+        scale = f"scale=w='if(gt(iw,ih),min({max_side},iw),-2)':h='if(gt(iw,ih),-2,min({max_side},ih))'"
+        self._run(["ffmpeg", "-y", "-i", str(video), "-map", "0:v:0", "-an", "-vf", scale, "-c:v", "libx264",
+                   "-preset", "veryfast", "-crf", "27", "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(tmp)])
+        tmp.replace(out)
+
+    def extract_preview_jpeg(self, video: Path, time_s: float, mark=None, max_side: int = 1024) -> bytes:
+        filters = []
+        if mark:
+            import math
+            # square marker whose size follows the frame size; drawn in source pixels before downscaling
+            info = self._probe(video, "width,height")
+            r = max(10, int(min(int(info["width"]), int(info["height"])) * 0.025))
+            filters.append(f"drawbox=x={int(mark[0]) - r}:y={int(mark[1]) - r}:w={2 * r}:h={2 * r}:color=red@1:t={max(3, r // 4)}")
+        filters.append(f"scale={max_side}:{max_side}:force_original_aspect_ratio=decrease:force_divisible_by=2")
+        p = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{time_s:.4f}", "-i", str(video), "-frames:v", "1",
+                            "-vf", ",".join(filters), "-q:v", "3", "-f", "image2pipe", "-vcodec", "mjpeg", "-"],
+                           capture_output=True)
+        if not p.stdout:
+            raise RuntimeError("could not extract preview frame")
+        return p.stdout
+
     def extract_frame_jpeg(self, video: Path, time_s: float) -> bytes:
         p = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{time_s:.4f}", "-i", str(video), "-frames:v", "1",
                             "-q:v", "2", "-f", "image2pipe", "-vcodec", "mjpeg", "-"], capture_output=True)

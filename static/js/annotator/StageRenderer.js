@@ -3,8 +3,8 @@ import { fmtTime } from "../util.js";
 
 /** Draws boxes, handles, guides over the video. Pure view: reads state, mutates nothing. */
 export class StageRenderer {
-  constructor({ canvas, video, viewport, store, player, selection, labels, interaction }) {
-    Object.assign(this, { cv: canvas, video, vp: viewport, store, player, selection, labels, interaction });
+  constructor({ canvas, video, viewport, store, player, selection, labels, interaction, assist }) {
+    Object.assign(this, { cv: canvas, video, vp: viewport, store, player, selection, labels, interaction, assist });
     this.g = canvas.getContext("2d");
   }
   resize(w, h, dpr) { this.cv.width = w * dpr; this.cv.height = h * dpr; this.vp.resize(w, h, dpr); }
@@ -15,6 +15,7 @@ export class StageRenderer {
     g.font = "12px system-ui"; g.textBaseline = "top";
     for (const b of this.store.visibleAt(this.player.frame)) this.#box(b, o);
     this.interaction.tool?.preview(g);
+    this.#pendingMarker();
     this.#crosshair();
   }
   #box(b, o) {
@@ -30,6 +31,17 @@ export class StageRenderer {
     g.fillStyle = "#fff"; g.strokeStyle = "#000"; g.lineWidth = 1;
     const { entries, size } = handlesFor(w, h), r = size / 2;
     for (const [, [fx, fy]] of entries) { g.fillRect(x + w * fx - r, y + h * fy - r, size, size); g.strokeRect(x + w * fx - r, y + h * fy - r, size, size); }
+  }
+  #pendingMarker() {       // pulsing ring where the user clicked while SAM is thinking
+    const m = this.assist?.pending; if (!m || m.frame !== this.player.frame) return;
+    const p = this.vp.toScreen(m), t = performance.now() / 1000, g = this.g;
+    g.save(); g.shadowColor = "#5ee7ff"; g.shadowBlur = 16; g.lineCap = "round";
+    for (let i = 0; i < 2; i++) {                                        // two expanding ripples
+      const k = (t * .9 + i * .5) % 1; g.strokeStyle = `rgba(94,231,255,${.8 * (1 - k)})`; g.lineWidth = 2;
+      g.beginPath(); g.arc(p.x, p.y, 8 + 34 * k, 0, 7); g.stroke();
+    }
+    g.strokeStyle = "#5ee7ff"; g.lineWidth = 3.5; g.beginPath(); g.arc(p.x, p.y, 14, t * 6, t * 6 + 4.2); g.stroke();   // scanning arc
+    g.fillStyle = "#fff"; g.beginPath(); g.arc(p.x, p.y, 3, 0, 7); g.fill(); g.restore();
   }
   #crosshair() {
     const m = this.interaction.mouse, { g, vp } = this;

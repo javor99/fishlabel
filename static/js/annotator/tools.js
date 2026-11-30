@@ -26,7 +26,11 @@ export class DrawTool extends Tool {
     const { store, viewport: vp, selection, labels, player } = this.ctx;
     const a = vp.clampToVideo(this.start), b = vp.clampToVideo(this.cur);
     const x = Math.min(a.x, b.x), y = Math.min(a.y, b.y), w = Math.abs(a.x - b.x), h = Math.abs(a.y - b.y);
-    if (w * vp.scale < 6 || h * vp.scale < 6 || !labels.active) return;   // a click, not a drag
+    if (w * vp.scale < 6 || h * vp.scale < 6) {                 // a click, not a drag
+      if (this.ctx.assist?.enabled && vp.isInside(this.start)) this.ctx.assist.requestAt(player.frame, this.start);
+      return;
+    }
+    if (!labels.active) return;
     selection.set(store.create(player.frame, { x, y, w, h }, labels.active).track);
   }
   preview(g) {

@@ -28,6 +28,9 @@ class FileSystemStorage(MediaStorage):
     def video_file(self, video_id: str) -> Path:
         return self._dir(video_id) / "video.mp4"
 
+    def proxy_file(self, video_id: str) -> Path:
+        return self._dir(video_id) / "proxy.mp4"
+
     def thumbnail_file(self, video_id: str) -> Path:
         return self._dir(video_id) / "thumb.jpg"
 

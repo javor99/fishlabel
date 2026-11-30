@@ -1,5 +1,8 @@
 from fastapi import APIRouter, BackgroundTasks, Depends, Request
-from fastapi.responses import FileResponse, Response
+import json
+from dataclasses import asdict
+
+from fastapi.responses import FileResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 
 from ..container import Container
@@ -126,3 +129,43 @@ def export(vid: str, fmt: str, c: Container = Depends(container)):
     r = c.export_service.export(vid, fmt)
     return Response(r.content, media_type=r.media_type,
                     headers={"Content-Disposition": f'attachment; filename="{r.filename}"'})
+
+
+# ---- assisted tracking (SAM)
+class ClickBody(BaseModel):
+    frame: int = Field(ge=0)
+    x: float
+    y: float
+    prompt: str | None = Field(default=None, max_length=80)
+
+
+@router.get("/api/assist/status")
+def assist_status(c: Container = Depends(container)):
+    return c.assist_service.status()
+
+
+@router.post("/api/videos/{vid}/assist/prepare")
+def assist_prepare(vid: str, c: Container = Depends(container)):
+    """Start (idempotent) making + uploading the light copy of the video to the GPU worker."""
+    return c.assist_service.prepare(vid)
+
+
+@router.get("/api/videos/{vid}/assist/prepare")
+def assist_prepare_status(vid: str, c: Container = Depends(container)):
+    return c.assist_service.prepare_status(vid)
+
+
+@router.post("/api/videos/{vid}/assist/track")
+def assist_track(vid: str, body: ClickBody, c: Container = Depends(container)):
+    """NDJSON event stream: {"stage":..}, {"prompt":..}, then one box per frame; failures as {"error":..}.
+    Starts sending immediately so slow steps never leave the connection silent."""
+    events = c.assist_service.track(vid, body.frame, body.x, body.y, body.prompt)   # bad requests raise before streaming
+
+    def lines():
+        try:
+            for ev in events:
+                yield json.dumps(ev) + "\n"
+        finally:
+            events.close()
+
+    return StreamingResponse(lines(), media_type="application/x-ndjson")

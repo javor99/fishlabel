@@ -1,7 +1,7 @@
 /** User-level actions. UI (buttons, keys) call these; they orchestrate store/player/selection. */
 export class Commands {
-  constructor({ store, player, selection, labels, viewport, confirm = window.confirm, alert = window.alert }) {
-    Object.assign(this, { store, player, selection, labels, viewport, confirm, alert });
+  constructor({ store, player, selection, labels, viewport, assist, confirm = window.confirm, alert = window.alert }) {
+    Object.assign(this, { store, player, selection, labels, viewport, assist, confirm, alert });
   }
   get selected() { return this.selection.track == null ? null : this.store.find(this.selection.track, this.player.frame); }
 

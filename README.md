@@ -10,7 +10,7 @@ Everything lives in `data/` (SQLite + the processed videos) and survives restart
 - **Videos** and their thumbnails, **every box/track** (autosaved a moment after each edit), and the species list.
 - **Where you left off** in each video (last frame + last opened), stored on the server, so the library's
   "Continue where you left off" works from any browser.
-- **A permanent history** (uploads, annotation bursts, exports, renames, deletions) shown in the
+- **A permanent history** (uploads, annotation bursts, SAM tracks, exports, renames, deletions) shown in the
   library's History panel - it outlives deleted videos.
 Back it up by copying `data/`.
 
@@ -36,6 +36,28 @@ static/js/                   ES-module front-end, no build step
 SOLID in practice: services get repositories/processors injected as abstractions (DIP); new export
 format = one new `Exporter` class + one line in `container.py` (OCP); new drag behaviour = new Tool
 class; each class has one reason to change (SRP).
+
+## SAM 3.1 click-to-box + tracking
+
+Click a fish -> box appears at once and is tracked forward up to 10 s (`FISHLABEL_ASSIST_SECONDS`).
+Boxes are stored as normal boxes flagged `auto` (marked in the UI and exports) so a biologist reviews them;
+one Ctrl+Z removes a whole auto-track. `S` toggles the mode, `Esc` stops tracking, dragging still draws manually.
+
+**What gets tracked.** (The AI returns up to 3 names - specific first, broader after - and the worker tries them in order until one finds the clicked object; SAM's detector is word-sensitive.) SAM 3.1 starts tracking from a *text* prompt (points only refine), so a click works in two
+steps: (1) a vision model names the clicked object (`gpt-6-astra` by default - it receives the frame with the click
+marked, plus the click position), (2) SAM detects everything with that name, we keep the one under the click and
+track it. Works for fish, coral, an octopus, anything. Type a word in the toolbar box to skip step 1 (then nothing
+leaves the machine). Enable step 1 with `FISHLABEL_OPENAI_API_KEY` (or `~/.config/fishlabel/openai_key`, mode 600);
+`FISHLABEL_DESCRIBE_MODEL` changes the model. Without a key the toolbar word (default "fish") is used.
+
+**Fast and never silent.** Opening a video starts a background job that makes a light copy (max 1280 px, ~10x smaller;
+SAM resizes to ~1000 px internally anyway) and uploads it to the GPU once, so the first click isn't slow. A click streams
+real stage events (asking AI -> sending video -> finding -> boxes) instead of one long silent request, and the AI step
+overlaps with that upload. Box coordinates stay in the original video's pixels.
+
+SAM runs in `sam_worker/` on a CUDA machine (see `sam_worker/README.md`); the web app only needs
+`FISHLABEL_SAM_URL=http://<gpu-host>:9000` and `FISHLABEL_SAM_TOKEN` (shared secret). Without it the feature is disabled. `app/domain/ports.py:ObjectTracker`
+is the seam - another model is one new adapter class.
 
 ## Tests
 

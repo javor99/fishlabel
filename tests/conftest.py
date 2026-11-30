@@ -32,3 +32,32 @@ def upload_and_wait(client, path):
             return v
         time.sleep(0.1)
     raise AssertionError("processing timeout")
+
+
+from app.domain.models import TrackedBox, TrackerStatus  # noqa: E402
+from app.domain.ports import ObjectTracker  # noqa: E402
+
+
+class FakeTracker(ObjectTracker):
+    """Yields `n` boxes (as many as the service allows) so we can assert the limits."""
+
+    def __init__(self, nothing=False, n=10_000):
+        self.nothing, self.n, self.requests, self.closed = nothing, n, [], False
+
+    def status(self):
+        return TrackerStatus(True, "fake", "cpu")
+
+    def track(self, req):
+        self.requests.append(req)
+        if self.nothing:
+            return
+        try:
+            for i in range(min(self.n, req.max_frames + 1)):
+                yield TrackedBox(req.frame + i, req.x - 10, req.y - 10, 20, 20, 0.9)
+        finally:
+            self.closed = True
+
+
+def make_client(tmp_path, tracker=None, max_seconds=1.0, describer=None):
+    return TestClient(create_app(Settings(data_dir=tmp_path / "d", static_dir=tmp_path, assist_max_seconds=max_seconds),
+                                 tracker=tracker, describer=describer))
