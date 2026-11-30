@@ -1,3 +1,5 @@
+import { Dialog as Ask } from "./Dialog.js";          // (this file has its own base class called Dialog)
+
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 const ago = t => { if (!t) return "never"; const s = Math.max(0, Date.now() / 1000 - t); return s < 90 ? "just now" : s < 5400 ? `${Math.round(s / 60)} min ago` : s < 129600 ? `${Math.round(s / 3600)} h ago` : `${Math.round(s / 86400)} d ago`; };
 
@@ -47,10 +49,10 @@ export class TeamDialog extends Dialog {
     this.$("#n-add").onclick = () => run(() => this.api.addUser(this.$("#n-name").value, this.$("#n-pw").value, this.$("#n-role").value));
     this.modal.querySelectorAll("tr[data-id]").forEach(tr => {
       const id = tr.dataset.id, u = users.find(x => x.id === id);
-      tr.querySelector("[data-a=pw]").onclick = () => { const p = prompt(`New password for ${u.name}`); if (p) run(() => this.api.patchUser(id, { password: p })); };
+      tr.querySelector("[data-a=pw]").onclick = async () => { const p = await Ask.prompt({ title: `New password for ${u.name}`, label: "New password", confirmLabel: "Set password" }); if (p) run(() => this.api.patchUser(id, { password: p })); };
       tr.querySelector("[data-a=tog]")?.addEventListener("click", () => run(() => this.api.patchUser(id, { active: !u.active })));
       tr.querySelector("[data-a=role]")?.addEventListener("click", () => run(() => this.api.patchUser(id, { role: u.role === "admin" ? "member" : "admin" })));
-      tr.querySelector("[data-a=del]")?.addEventListener("click", () => { if (confirm(`Delete ${u.name}? Their videos stay.`)) run(() => this.api.deleteUser(id)); });
+      tr.querySelector("[data-a=del]")?.addEventListener("click", async () => { if (await Ask.confirm({ title: `Delete ${u.name}?`, danger: true, confirmLabel: "Delete account", message: "They won't be able to sign in any more. Their videos stay on the server." })) run(() => this.api.deleteUser(id)); });
     });
   }
 }

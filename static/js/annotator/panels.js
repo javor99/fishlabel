@@ -3,7 +3,8 @@ import { Toasts } from "../ui/Toasts.js";
 import { fmtClock, fmtSpan } from "../ui/format.js";
 import { storage } from "../util.js";
 import { matchStrength } from "./similarHelpers.js";
-import { planLabelChanges, describeRemoval } from "./labelPlan.js";
+import { planLabelChanges, removalDetails } from "./labelPlan.js";
+import { Dialog } from "../ui/Dialog.js";
 
 /** Sidebar panels: each renders from model state and forwards user intent to Commands. */
 export class LabelPanel {
@@ -165,8 +166,12 @@ export class LabelEditor {
   async #save(items, usage, local) {
     items = items.filter(l => l.name.trim());
     const { removed, renamed } = planLabelChanges(this.labels.labels, items);
-    const warning = describeRemoval(removed, usage, local);
-    if (warning && !confirm(warning)) return;                                  // user changed their mind: nothing happens
+    const lost = removalDetails(removed, usage, local);
+    if (lost && !await Dialog.confirm({                                        // user changed their mind: nothing happens
+      title: removed.length === 1 ? `Delete “${removed[0]}”?` : `Delete ${removed.length} species?`,
+      message: `This also removes ${fmtSpan(lost.total)} of labelled footage from your videos. This can't be undone.`,
+      items: lost.items.map(i => ({ name: i.name, color: this.labels.colorOf(i.name), detail: `${fmtSpan(i.seconds)} on screen${i.videos > 1 ? ` · ${i.videos} videos` : ""}` })),
+      confirmLabel: removed.length === 1 ? "Delete species" : "Delete species", danger: true })) return;
     try {
       for (const r of renamed) await this.api.renameLabel(r.from, r.to);       // every video
       let goneSeconds = 0;

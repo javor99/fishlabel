@@ -1,8 +1,9 @@
 import { fmtSpan } from "../ui/format.js";
+import { Dialog } from "../ui/Dialog.js";
 /** User-level actions. UI (buttons, keys) call these; they orchestrate store/player/selection. */
 export class Commands {
-  constructor({ store, player, selection, labels, viewport, assist, confirm = window.confirm, alert = window.alert, notify = () => {} }) {
-    Object.assign(this, { store, player, selection, labels, viewport, assist, confirm, alert, notify });
+  constructor({ store, player, selection, labels, viewport, assist, confirm = o => Dialog.confirm(o), notify = () => {} }) {
+    Object.assign(this, { store, player, selection, labels, viewport, assist, confirm, notify });
   }
   get selected() { return this.selection.track == null ? null : this.store.find(this.selection.track, this.player.frame); }
 
@@ -11,10 +12,12 @@ export class Commands {
     const it = this.selected;
     if (it && it.label !== name) this.store.setLabel(it, name);
   }
-  deleteSelected(wholeTrack = false) {
+  async deleteSelected(wholeTrack = false) {
     const it = this.selected; if (!it) return;
     if (wholeTrack) {
-      if (!this.confirm(`Delete the entire track #${it.track} (${this.store.index.keyframes(it.track).length} keyframes)?`)) return;
+      const frames = this.store.index.keyframes(it.track).map(b => b.frame), secs = (Math.max(...frames) - Math.min(...frames) + 1) / this.player.fps;
+      if (!await this.confirm({ title: `Delete the whole “${it.label}” track?`, danger: true, confirmLabel: "Delete track",
+        message: `Track #${it.track} (${fmtSpan(secs)} on screen) will be removed from this video. You can bring it back with Ctrl+Z.` })) return;
       this.store.removeTrack(it.track);
     } else if (it.ghost) return;
     else this.store.remove(it);
@@ -32,11 +35,6 @@ export class Commands {
     const secs = n / this.player.fps;
     this.notify(!n ? "Nothing after this frame to cut"
       : `Cut the track here — removed ${secs < 0.5 ? "the rest of it" : `${fmtSpan(secs)} after this frame`} (Ctrl+Z to undo)`);
-  }
-  fillInBetween() {
-    const g = this.store.bakePreview();
-    if (!g.length) return this.alert("Nothing to fill — no tracks with two keyframes.");
-    if (this.confirm(`Create ${g.length} real boxes from interpolation? (Undo with Ctrl+Z.)`)) this.store.bake(g);
   }
   cycleSelection(dir = 1) {
     const v = this.store.visibleAt(this.player.frame); if (!v.length) return;

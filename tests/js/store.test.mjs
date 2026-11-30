@@ -75,7 +75,7 @@ test("relabelling one box relabels the whole track (the label belongs to the ani
   s.undo(); assert.ok(s.boxes.filter(b => b.track === a.track).every(b => b.label === "Shark"));      // one undo step
 });
 
-import { planLabelChanges, describeRemoval } from "../../static/js/annotator/labelPlan.js";
+import { planLabelChanges, describeRemoval, removalDetails } from "../../static/js/annotator/labelPlan.js";
 
 // What: Deleting a species removes its boxes, keeps others, and cannot be undone.
 // How: Removes Shark (3 boxes) and checks only Ray remains. Undo must not bring Shark back.
@@ -148,4 +148,14 @@ test("cutAfter does nothing at the end of a track or when read-only", () => {
   const s = mk(); const a = s.create(0, R(0), "Ray"); s.copyToFrame({ ...a, ...R(10) }, 10);
   const v = s.version; assert.equal(s.cutAfter(s.index.boxesAt(10)[0]), 0); assert.equal(s.version, v);
   s.readOnly = true; assert.equal(s.cutAfter(s.index.boxesAt(0)[0]), 0); assert.equal(s.boxes.length, 2);
+});
+
+
+// What: The delete dialog gets structured data: total seconds plus one line per species that actually loses footage.
+// How: Shark has 14.6 s in 2 videos, Ray 0.4 s, Unused nothing. Only Shark and Ray are listed, totalling 15 s; with nothing to lose it returns null.
+test("removalDetails lists only species that lose footage, with their seconds", () => {
+  const d = removalDetails(["Shark", "Ray", "Unused"], { Shark: { seconds: 14.6, videos: 2 }, Ray: { seconds: 0.4, videos: 1 } }, {});
+  assert.deepEqual(d.items.map(i => [i.name, i.seconds, i.videos]), [["Shark", 14.6, 2], ["Ray", 0.4, 1]]);
+  assert.ok(Math.abs(d.total - 15) < 1e-9);
+  assert.equal(removalDetails(["Unused"], {}, {}), null);
 });

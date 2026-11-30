@@ -86,6 +86,13 @@ class AuthService:
         self.sessions.delete_expired(now)
         return token, user
 
+    def session_active(self, session_id: str) -> bool:
+        """Is this login session still valid? (the auth-off local session always is)"""
+        if session_id == "local":
+            return True
+        s = self.sessions.get(session_id)
+        return s is not None and s.expires >= self.clock()
+
     def authenticate(self, token: str | None) -> Actor | None:
         if not token:
             return None

@@ -85,8 +85,12 @@ def lock_status(vid: str, actor: Actor = Depends(get_actor), c: Container = Depe
 
 
 @router.post("/api/videos/{vid}/lock/force")
-def lock_force(vid: str, _: Actor = Depends(require_admin), c: Container = Depends(container)):
-    """Admin: take the video away from whoever has it (their next save is refused and their editor turns read-only)."""
+def lock_force(vid: str, actor: Actor = Depends(get_actor), c: Container = Depends(container)):
+    """Take the video over from whoever has it open: allowed for admins and for the same account (your own other tab,
+    browser or device). Their next save is refused and their editor turns read-only."""
+    holder = c.lock_service.holder(vid)
+    if holder and not (actor.is_admin or holder.user_id == actor.user_id):
+        raise Forbidden("Only an admin, or the person editing, can take this over")
     c.lock_service.force(vid)
     return {"ok": True}
 

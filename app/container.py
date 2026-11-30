@@ -57,4 +57,4 @@ def build_container(settings: Settings, processor=None, tracker=None, describer=
     return Container(settings, video_service, annotation_service, label_service,
                      ExportService(exporters, video_service, annotation_service, label_service, activity),
                      assist_service, activity, similar_service, auth_service,
-                     LockService(SqliteLockRepository(db), settings.lock_ttl), JobQueue(settings.max_jobs))
+                     LockService(SqliteLockRepository(db), settings.lock_ttl, session_active=auth_service.session_active), JobQueue(settings.max_jobs))

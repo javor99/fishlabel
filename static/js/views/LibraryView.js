@@ -2,6 +2,7 @@ import { $, esc } from "../util.js";
 import { ago, countUp, dur, fmtSpan } from "../ui/format.js";
 import { Toasts } from "../ui/Toasts.js";
 import { UserChip } from "../ui/UserChip.js";
+import { Dialog } from "../ui/Dialog.js";
 
 const FISH = `<svg viewBox="0 0 120 60" fill="currentColor"><g transform="translate(120 0) scale(-1 1)">
   <path class="tail" d="M88 30 L119 9 Q111 30 119 51Z"/><path d="M8 30C26 4 70 2 94 30 70 58 26 56 8 30Z"/>
@@ -156,8 +157,10 @@ export class LibraryView {
     grid.onclick = async e => {
       const b = e.target.closest("button[data-act]"); if (!b) return;
       const id = b.closest(".card").dataset.id, v = this.videos.find(x => x.id === id);
-      if (b.dataset.act === "del" && confirm(`Delete "${v.name}" and all its annotations? This can't be undone.`)) { await this.api.deleteVideo(id); Toasts.show("Video deleted"); this.#load(); }
-      if (b.dataset.act === "rename") { const n = prompt("New name", v.name); if (n) { await this.api.renameVideo(id, n); this.#load(); } }
+      if (b.dataset.act === "del" && await Dialog.confirm({ title: `Delete “${v.name}”?`, danger: true, confirmLabel: "Delete video",
+        message: `The video and all of its annotations (${fmtSpan(v.labelled_seconds || 0)} labelled) will be permanently removed. This can't be undone.` })) {
+        try { await this.api.deleteVideo(id); Toasts.show("Video deleted"); } catch (err) { Toasts.show(err.message.slice(0, 120), { kind: "err" }); } this.#load(); }
+      if (b.dataset.act === "rename") { const n = await Dialog.prompt({ title: "Rename video", label: "Name", value: v.name, confirmLabel: "Rename" }); if (n && n !== v.name) { await this.api.renameVideo(id, n); this.#load(); } }
     };
     grid.querySelectorAll(".card[data-ready] .th").forEach(th => this.#hoverPreview(th));
   }
@@ -166,7 +169,7 @@ export class LibraryView {
     const ready = v.status === "ready", pct = ready ? 100 * v.last_frame / Math.max(1, v.frames - 1) : 0;
     return `<div class="card glass${this.#seenV.has(v.id) ? "" : " enter"}" data-id="${v.id}" ${ready ? "data-ready" : ""} style="--i:${Math.min(i, 12)}">
       <a href="${ready ? `#/v/${v.id}` : "#"}" class="th" data-t="${ready ? v.last_frame / v.fps : 0}">
-        ${v.editing_by ? `<span class="badge-edit${v.editing_me ? " me" : ""}">✎ ${v.editing_me ? "You are" : `${esc(v.editing_by)} is`} editing</span>` : ""}
+        ${v.editing_by ? `<span class="badge-edit${v.editing_me || v.editing_by === this.api.me?.name ? " me" : ""}">✎ ${v.editing_me ? "You are editing" : v.editing_by === this.api.me?.name ? "Open in another window" : `${esc(v.editing_by)} is editing`}</span>` : ""}
         ${ready ? `<img src="${this.api.thumbUrl(v.id)}" alt="" loading="lazy"><span class="dur">${dur(v.duration)}</span>${v.last_opened ? `<div class="where"><i style="width:${pct}%"></i></div>` : ""}`
           : v.status === "processing" ? `<div class="state shimmer"><span class="procbox"><span class="spin"></span>Processing… <b>${Math.round(v.progress || 0)}%</b><i class="procbar"><u style="width:${v.progress || 0}%"></u></i></span></div>` : `<div class="state" style="color:var(--danger)">Processing failed</div>`}</a>
       <div class="bd"><div class="nm" title="${esc(v.name)}">${esc(v.name)}</div>${v.owner ? `<div class="byline">by ${esc(v.owner)}</div>` : ""}

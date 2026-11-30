@@ -2,6 +2,7 @@ import { $, esc, fmtTime } from "../util.js";
 import { debounce, fmtClock, fmtSpan } from "../ui/format.js";
 import { Toasts } from "../ui/Toasts.js";
 import { UserChip } from "../ui/UserChip.js";
+import { Dialog } from "../ui/Dialog.js";
 import { EditLock } from "../annotator/EditLock.js";
 import { AnnotationStore } from "../domain/AnnotationStore.js";
 import { LabelCatalog } from "../domain/LabelCatalog.js";
@@ -68,7 +69,10 @@ export class AnnotatorView {
       const ro = !lock.editing;
       this.store.readOnly = ro; root.classList.toggle("ro", ro); bar.classList.toggle("hidden", !ro);
       if (!ro) return;
-      bar.innerHTML = `<span>👁 <b>Read-only</b> — ${esc(lock.holder ?? "someone")} is editing this video. You can look around and play it; editing unlocks as soon as they leave.</span>
+      const mine = lock.holder != null && lock.holder === this.api.me?.name;          // the "other editor" is your own account
+      bar.innerHTML = mine
+        ? `<span>👁 <b>Read-only</b> — this video is open for editing elsewhere on your account (another tab, browser or device). Close that one, or take over here.</span><button id="takeover" class="ghost">Take over here</button>`
+        : `<span>👁 <b>Read-only</b> — ${esc(lock.holder ?? "someone")} is editing this video. You can look around and play it; editing unlocks as soon as they leave.</span>
         ${this.api.isAdmin ? '<button id="takeover" class="ghost">Take over</button>' : ""}`;
       $("#takeover")?.addEventListener("click", async () => { try { await this.api.lockForce(this.videoId); await lock.acquire(); location.reload(); } catch (e) { Toasts.show(e.message, { kind: "error" }); } });
     };
@@ -164,7 +168,9 @@ export class AnnotatorView {
       pr.placeholder = ai ? "auto — AI names what you click" : "what to look for (fish, coral…)";
       $("#sam-info").innerHTML = assist.available
         ? `<span class="pill">${esc(assist.info.model || "SAM")} · ${esc(assist.info.device || "")}</span>${ai ? `<span class="pill" title="Frames you click are sent to OpenAI to name the object. Type a word to keep frames local.">✦ AI naming · ${esc(ai)}</span>` : `<span class="pill">manual prompt</span>`}`
-        : `<span class="sam-off" title="${esc(assist.info?.detail || "SAM worker offline")}">Unavailable</span>`;
+        : `<div class="sam-off" title="${esc(assist.info?.detail || "SAM worker offline")}"><span class="moon">🌙</span>
+             <div><b>Magic click is resting</b><small>The GPU isn't running right now, so clicks can't be outlined automatically. Drawing boxes by hand works as usual. Reload this page once the GPU is back.</small></div></div>`;
+      $(".magic").classList.toggle("off", !assist.available);
       const what = s.prompt ? ` “${s.prompt}”${s.described ? " ✦AI" : ""}` : "";
       const STAGE = { starting: "Starting…", describing: "Asking AI what this is…", finding: s.detail ? `${s.detail[0].toUpperCase()}${s.detail.slice(1)}${/^trying/.test(s.detail) ? "…" : ""}` : `SAM is finding${what || " it"}…`,
         uploading: `Sending the video to the GPU… ${Math.round(100 * (s.pct || 0))}% (only the first time)` };
@@ -195,7 +201,7 @@ export class AnnotatorView {
     on("#b-help", () => this.#help());
     const lanesBtn = $("#b-lanes"), syncLanes = () => { lanesBtn.classList.toggle("primary", this.timeline.expanded); lanesBtn.textContent = this.timeline.expanded ? "☰ Hide lanes" : "☰ Species lanes"; };
     this.toggleLanes = () => { this.timeline.toggle(); syncLanes(); }; lanesBtn.onclick = this.toggleLanes; syncLanes();
-    on("#title", async () => { const n = prompt("Rename video", video.name); if (n && n !== video.name) { await this.api.renameVideo(video.id, n); video.name = n; $("#title").textContent = n; Toasts.show("Renamed", { kind: "ok" }); } });
+    on("#title", async () => { const n = await Dialog.prompt({ title: "Rename video", label: "Name", value: video.name, confirmLabel: "Rename" }); if (n && n !== video.name) { await this.api.renameVideo(video.id, n); video.name = n; $("#title").textContent = n; Toasts.show("Renamed", { kind: "ok" }); } });
     $("#speed").onchange = e => player.setSpeed(+e.target.value);
     $("#fin").onchange = e => player.seek(+e.target.value);
     const sliders = { "#eb": "b", "#ec": "c", "#es": "s" }, setSliders = v => Object.entries(sliders).forEach(([id, k]) => $(id).value = v[k]);
@@ -208,7 +214,7 @@ export class AnnotatorView {
     this.outside = () => menu.classList.remove("open"); document.addEventListener("click", this.outside);
     document.querySelectorAll("[data-exp]").forEach(b => b.onclick = async () => {
       menu.classList.remove("open"); await this.saver.flush();
-      if (b.dataset.exp === "frames" && !confirm("Extract all annotated frames as JPEGs? This can take a while for many frames.")) return;
+      if (b.dataset.exp === "frames" && !await Dialog.confirm({ title: "Export every labelled frame as a JPEG?", message: "This can take a while when a lot of footage is labelled.", confirmLabel: "Export frames" })) return;
       Toasts.show(`Preparing ${b.dataset.exp.toUpperCase()} export…`); location.href = this.api.exportUrl(video.id, b.dataset.exp);
     });
     this.modalKey = e => { if (e.key === "Escape" && !this.modal.classList.contains("hidden")) this.modal.classList.add("hidden"); };

@@ -15,11 +15,15 @@ class LockService:
     It lives while the editor keeps sending heartbeats; if they close the tab or lose the connection it expires after
     `ttl` seconds and someone else may take over. Writes must present the lock's token."""
 
-    def __init__(self, locks: LockRepository, ttl: float = 45.0, clock=time.time):
+    def __init__(self, locks: LockRepository, ttl: float = 45.0, clock=time.time, session_active=None):
         self.locks, self.ttl, self.clock = locks, ttl, clock
+        self.session_active = session_active        # callable(session_id) -> bool; a lock cannot outlive its login session
 
     def _alive(self, lock: VideoLock | None) -> bool:
-        return lock is not None and self.clock() - lock.heartbeat <= self.ttl
+        if lock is None or self.clock() - lock.heartbeat > self.ttl:
+            return False
+        # logged out / session expired / password changed / account disabled: the lock is gone with the session
+        return self.session_active is None or self.session_active(lock.session_id.split(":")[0])
 
     def acquire(self, video_id: str, actor: Actor, tab: str = "") -> VideoLock:
         """Take the editing lock. `tab` tells two browser tabs of the same login apart."""

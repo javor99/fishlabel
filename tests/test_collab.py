@@ -117,17 +117,38 @@ def test_a_sleeping_tab_that_nobody_replaced_can_still_save(app, sample_video):
     assert a.put(f"/api/videos/{vid}/annotations", json=BOX, headers=ha).status_code == 200
 
 
-def test_admin_can_force_unlock_and_members_cannot(app, sample_video):
-    """Only an admin can take the lock away from an editor.
-    How: A member's force call is 403. After the admin forces it, A's token no longer works and B can lock.
+def test_only_the_admin_or_the_same_account_can_take_a_lock_over(app, sample_video):
+    """Taking over an editor's lock is for admins and for your own account only.
+    How: The admin locks a member's video; the member's force call is 403 and the admin's lock stays. The admin then forces a member's own lock (200, the old token stops working). Finally the member's second login (same account) takes over the first login's lock.
     """
-    a, _ = login(app, P.A1); b, _ = login(app, P.A1); admin, _ = login(app, P.IVOR)
+    a, _ = login(app, P.A1); a2, _ = login(app, P.A1); admin, _ = login(app, P.IVOR)
     vid = upload(a, sample_video)
+    _, hadmin = lock(admin, vid)
+    assert a.post(f"/api/videos/{vid}/lock/force").status_code == 403                                  # not someone else's lock
+    assert admin.put(f"/api/videos/{vid}/lock", headers=hadmin).status_code == 200                      # still the admin's
+    admin.delete(f"/api/videos/{vid}/lock", headers=hadmin)
     _, ha = lock(a, vid)
-    assert b.post(f"/api/videos/{vid}/lock/force").status_code == 403
     assert admin.post(f"/api/videos/{vid}/lock/force").status_code == 200
     assert a.put(f"/api/videos/{vid}/annotations", json=BOX, headers=ha).status_code == 423
-    assert lock(b, vid)[0].status_code == 200
+    _, ha = lock(a, vid)
+    assert a2.post(f"/api/videos/{vid}/lock/force").status_code == 200                                  # same account: take over
+    assert lock(a2, vid)[0].status_code == 200
+
+
+def test_a_lock_dies_with_its_login_session(app, sample_video):
+    """Logging out (or any way a session ends) frees the lock at once.
+    How: Anemo 1 locks a video then logs out. A fresh login on the same account can lock it immediately instead of waiting 45 s. Also checks a password change (which ends every session) frees a lock.
+    """
+    a, _ = login(app, P.A1)
+    vid = upload(a, sample_video)
+    assert lock(a, vid)[0].status_code == 200
+    a.post("/api/logout")
+    again, _ = login(app, P.A1)
+    assert again.get(f"/api/videos/{vid}/lock").json()["holder"] is None
+    r, h = lock(again, vid); assert r.status_code == 200
+    assert again.post("/api/session/password", json={"current": P.A1, "new": P.FRESH}).status_code == 200   # ends all sessions
+    third, _ = login(app, P.FRESH)
+    assert third.get(f"/api/videos/{vid}/lock").json()["holder"] is None and lock(third, vid)[0].status_code == 200
 
 
 def test_library_shows_who_is_editing(app, sample_video):
