@@ -2,6 +2,7 @@ import { $, esc, fmtTime } from "../util.js";
 import { debounce, fmtClock, fmtSpan } from "../ui/format.js";
 import { Toasts } from "../ui/Toasts.js";
 import { UserChip } from "../ui/UserChip.js";
+import { EditLock } from "../annotator/EditLock.js";
 import { AnnotationStore } from "../domain/AnnotationStore.js";
 import { LabelCatalog } from "../domain/LabelCatalog.js";
 import { Selection } from "../domain/Selection.js";
@@ -46,9 +47,13 @@ export class AnnotatorView {
       return;
     }
     this.video = video;
+    this.lock = new EditLock(api, videoId);
+    try { await this.lock.acquire(); } catch { /* lock service unreachable: carry on, saves will say if it matters */ }
+    if (this.dead) { this.lock.dispose(); return; }
     this.#renderShell();
     new UserChip($("#uchip"), this.api, this.modal).mount();
     this.#wire(video, boxes, labelList);
+    this.#watchLock();
     this.#loop();
     this.assist.init();
     api.saveProgress(videoId, null).catch(() => {});       // marks "last opened"
@@ -56,11 +61,28 @@ export class AnnotatorView {
 
   #announced = null;
 
+  /** Read-only mode: shown when someone else is editing (or took over). Everything editable is switched off in one place. */
+  #watchLock() {
+    const lock = this.lock, bar = $("#rolebar"), root = $(".ann");
+    const apply = () => {
+      const ro = !lock.editing;
+      this.store.readOnly = ro; root.classList.toggle("ro", ro); bar.classList.toggle("hidden", !ro);
+      if (!ro) return;
+      bar.innerHTML = `<span>👁 <b>Read-only</b> — ${esc(lock.holder ?? "someone")} is editing this video. You can look around and play it; editing unlocks as soon as they leave.</span>
+        ${this.api.isAdmin ? '<button id="takeover" class="ghost">Take over</button>' : ""}`;
+      $("#takeover")?.addEventListener("click", async () => { try { await this.api.lockForce(this.videoId); await lock.acquire(); location.reload(); } catch (e) { Toasts.show(e.message, { kind: "error" }); } });
+    };
+    lock.on("change", apply); lock.on("free", () => { Toasts.show("The video is free — reloading so you edit the latest version", { kind: "ok" }); location.reload(); });
+    apply();
+  }
+
   unmount() {
     this.dead = true; clearTimeout(this.retry); cancelAnimationFrame(this.raf);
     this.assist?.dispose(); this.assist?.cancel(); this.similar?.dispose();
     if (this.player) this.persist?.flush(this.player.frame);
-    this.saver?.flush(); this.saver?.dispose(); this.keys?.dispose(); this.ro?.disconnect(); this.player?.pause();
+    // release the edit lock only after the last save has landed, or the save would be refused
+    (this.saver ? this.saver.flush() : Promise.resolve()).finally(() => this.lock?.dispose());
+    this.saver?.dispose(); this.keys?.dispose(); this.ro?.disconnect(); this.player?.pause();
     document.removeEventListener("keydown", this.modalKey); document.removeEventListener("click", this.outside);
   }
 
@@ -79,7 +101,7 @@ export class AnnotatorView {
     const commands = new Commands({ ...ctx });
     this.stage = new StageRenderer({ canvas: cv, video: vidEl, interaction, similar, ...ctx });
     this.timeline = new Timeline(tl, { store, player, tip: $("#tltip"), labels });
-    this.saver = new AutoSaver({ api: this.api, videoId: video.id, store, onStatus: (t, bad) => this.#status(t, bad) });
+    this.saver = new AutoSaver({ api: this.api, videoId: video.id, store, onStatus: (t, bad) => this.#status(t, bad), onLost: e => this.lock?.lost(e.holder) });
     this.keys = new KeyboardController({ commands, player, store, interaction, labels, onHelp: () => this.#help(), onLanes: () => this.toggleLanes?.(),
       isBlocked: () => !this.modal.classList.contains("hidden") });
     this.persist = debounce(f => this.api.saveProgress(video.id, f).catch(() => {}), 1200);
@@ -235,6 +257,7 @@ export class AnnotatorView {
           <div class="pop">${EXPORTS.map(([k, n, s]) => `<button data-exp="${k}">${n}<small>${s}</small></button>`).join("")}</div></div>
         <button id="b-help" class="icon ghost" title="Keyboard shortcuts (?)">?</button><span id="uchip"></span>
       </div>
+      <div id="rolebar" class="rolebar hidden" role="status"></div>
       <div class="main">
         <div class="left">
           <div class="stagebox"><div id="stage"><video id="vid" playsinline preload="auto" src="${this.api.videoUrl(v.id)}"></video><canvas id="cv"></canvas></div>
@@ -264,7 +287,7 @@ export class AnnotatorView {
           <section class="card2 glass" id="selsec"></section>
           <section class="card2 glass hidden" id="simcard"></section>
           <section class="card2 glass"><h3>In this frame</h3><div class="blist" id="blist"></div></section>
-          <section class="card2 glass"><h3>Tracking tools</h3>
+          <section class="card2 glass tools"><h3>Tracking tools</h3>
             <div class="btnrow"><button id="b-copyprev" title="C">Copy from previous</button><button id="b-bake">Fill in-between</button></div>
             <div class="hint" style="margin-top:8px">Boxes of the same track are interpolated between keyframes (dashed). Drag a dashed box to correct it.</div></section>
         </aside>

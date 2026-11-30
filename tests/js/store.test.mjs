@@ -83,3 +83,15 @@ test("the confirmation spells out exactly what will be deleted, and is skipped w
   assert.equal(describeRemoval(["Unused"], {}, {}), null);                                  // nothing to lose -> no scary dialog
   assert.match(describeRemoval(["Shark"], {}, { Shark: 5 }), /remove 5\.0 s of labelled footage/);   // falls back to this video's own screen time offline
 });
+
+// ---- read-only (someone else holds the edit lock): nothing may change, in one place
+import { AnnotationStore as _Store } from "../../static/js/domain/AnnotationStore.js";
+test("a read-only store refuses every kind of edit", () => {
+  const s = new _Store([{ id: 1, frame: 0, track: 1, label: "Fish", x: 1, y: 1, w: 10, h: 10 }], { fps: 25, frameCount: 100 });
+  s.readOnly = true; const v = s.version;
+  s.create(5, { x: 1, y: 1, w: 5, h: 5 }, "Fish"); s.removeTrack(1); s.setLabel(s.boxes[0], "Shark"); s.undo(); s.redo(); s.beginEdit();
+  assert.equal(s.beginAuto(), null);
+  assert.equal(s.boxes.length, 1); assert.equal(s.boxes[0].label, "Fish"); assert.equal(s.version, v);
+  s.readOnly = false; s.setLabel(s.boxes[0], "Shark");
+  assert.equal(s.boxes[0].label, "Shark");                              // editing works again when the lock is ours
+});

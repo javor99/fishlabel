@@ -5,7 +5,7 @@ from .config import Settings
 from .infrastructure.ffmpeg import FfmpegVideoProcessor
 from .infrastructure.sqlite import (Database, SqliteAnnotationRepository, SqliteLabelRepository,
                                     SqliteVideoRepository, SqliteActivityRepository, SqliteScanRepository,
-                                    SqliteSessionRepository, SqliteUserRepository)
+                                    SqliteLockRepository, SqliteSessionRepository, SqliteUserRepository)
 from .infrastructure.security import ScryptHasher
 from .infrastructure.storage import FileSystemStorage
 from .infrastructure.openai_describer import NullDescriber, OpenAIObjectDescriber
@@ -14,6 +14,8 @@ from .services.activity_service import ActivityLog
 from .services.annotation_service import AnnotationService, LabelService
 from .services.assist_service import AssistService
 from .services.auth_service import AuthService, LoginThrottle
+from .services.jobs import JobQueue
+from .services.lock_service import LockService
 from .services.export_service import ExportService
 from .services.exporters import CocoExporter, CsvExporter, FramesExporter, YoloExporter
 from .services.similar_service import SimilarService
@@ -31,6 +33,8 @@ class Container:
     activity: ActivityLog
     similar_service: SimilarService
     auth_service: AuthService
+    lock_service: LockService
+    jobs: JobQueue
 
 
 def build_container(settings: Settings, processor=None, tracker=None, describer=None, searcher=None) -> Container:
@@ -38,7 +42,7 @@ def build_container(settings: Settings, processor=None, tracker=None, describer=
     videos, annotations, labels = SqliteVideoRepository(db), SqliteAnnotationRepository(db), SqliteLabelRepository(db)
     processor = processor or FfmpegVideoProcessor()
     activity = ActivityLog(SqliteActivityRepository(db), videos)
-    video_service = VideoService(videos, annotations, FileSystemStorage(settings.videos_dir), processor, activity)
+    video_service = VideoService(videos, annotations, FileSystemStorage(settings.videos_dir), processor, activity, settings.max_upload_bytes)
     annotation_service = AnnotationService(videos, annotations, activity)
     label_service = LabelService(labels, annotation_service)
     exporters = [CsvExporter(), CocoExporter(), YoloExporter(), FramesExporter(processor)]
@@ -52,4 +56,5 @@ def build_container(settings: Settings, processor=None, tracker=None, describer=
                                LoginThrottle(settings.login_max_failures), settings.session_days, settings.min_password)
     return Container(settings, video_service, annotation_service, label_service,
                      ExportService(exporters, video_service, annotation_service, label_service, activity),
-                     assist_service, activity, similar_service, auth_service)
+                     assist_service, activity, similar_service, auth_service,
+                     LockService(SqliteLockRepository(db), settings.lock_ttl), JobQueue(settings.max_jobs))

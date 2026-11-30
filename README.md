@@ -26,6 +26,12 @@ Passwords must be unique and at least 4 characters. Set `FISHLABEL_COOKIE_SECURE
 Other settings: `FISHLABEL_AUTH=0` (disable login, local use only), `FISHLABEL_SESSION_DAYS`, `FISHLABEL_TRUST_PROXY=1`,
 `FISHLABEL_ALLOWED_ORIGINS`.
 
+## Working together
+Up to ~5 people can use it at once. Only one person edits a given video at a time; anyone else who opens it gets a read-only
+view (with a banner saying who is editing) and it unlocks when the editor leaves. An abandoned lock frees itself after
+45 s; admins can take over at once. Each person has their own "continue where you left off", and the history and each
+box record who did it. Tunables: `FISHLABEL_MAX_JOBS`, `FISHLABEL_MAX_UPLOAD_GB`.
+
 ## Architecture
 
 ```

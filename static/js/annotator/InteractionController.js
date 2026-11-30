@@ -25,6 +25,7 @@ export class InteractionController {
     if (e.button === 1 || e.button === 2 || this.spaceHeld) { this.tool = new PanTool(this.ctx, p); return; }
     if (e.button !== 0) return;
     player.pause();
+    if (store.readOnly) { const b = this.hit.box(p); b ? selection.set(b.track) : selection.clear(); return; }   // look, select, pan - never edit
     const sel = selection.track != null ? store.find(selection.track, player.frame) : null;
     const handle = sel && this.hit.handle(sel, p.sx, p.sy);
     if (handle) { this.tool = new ResizeTool(this.ctx, p, sel, handle); return; }

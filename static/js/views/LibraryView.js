@@ -107,7 +107,8 @@ export class LibraryView {
     clearInterval(this.#clock); this.#clock = setInterval(() => { this.#renderResume(); this.#renderFeed(); }, 60000);   // keep "5 min ago" fresh, silently
     $("#count") && ($("#count").textContent = `${this.videos.length} video${this.videos.length === 1 ? "" : "s"}`);
     clearTimeout(this.#timer);
-    if (this.videos.some(v => v.status === "processing")) this.#timer = setTimeout(() => this.#load(), 2500);
+    // fast while something converts; otherwise a gentle poll so teammates' work and "X is editing" badges stay current
+    this.#timer = setTimeout(() => this.#load(), this.videos.some(v => v.status === "processing") ? 2500 : 12000);
     this.first = false;
   }
   #color(n) { return this.labels.find(l => l.name === n)?.color || "#7aa"; }
@@ -165,6 +166,7 @@ export class LibraryView {
     const ready = v.status === "ready", pct = ready ? 100 * v.last_frame / Math.max(1, v.frames - 1) : 0;
     return `<div class="card glass${this.#seenV.has(v.id) ? "" : " enter"}" data-id="${v.id}" ${ready ? "data-ready" : ""} style="--i:${Math.min(i, 12)}">
       <a href="${ready ? `#/v/${v.id}` : "#"}" class="th" data-t="${ready ? v.last_frame / v.fps : 0}">
+        ${v.editing_by ? `<span class="badge-edit${v.editing_me ? " me" : ""}">✎ ${v.editing_me ? "You are" : `${esc(v.editing_by)} is`} editing</span>` : ""}
         ${ready ? `<img src="${this.api.thumbUrl(v.id)}" alt="" loading="lazy"><span class="dur">${dur(v.duration)}</span>${v.last_opened ? `<div class="where"><i style="width:${pct}%"></i></div>` : ""}`
           : v.status === "processing" ? `<div class="state shimmer"><span><span class="spin"></span>Processing…</span></div>` : `<div class="state" style="color:var(--danger)">Processing failed</div>`}</a>
       <div class="bd"><div class="nm" title="${esc(v.name)}">${esc(v.name)}</div>
@@ -186,7 +188,7 @@ export class LibraryView {
   #renderFeed() {
     const f = $("#feed"); if (!f) return;
     f.innerHTML = this.events.map((e, i) => {
-      const k = EVENT[e.kind] || EVENT.annotated, body = `<div class="ic" style="--c:${k.c}">${k.icon}</div><div class="tx">${k.text(e)}<div class="tm">${ago(e.ts)}</div></div>`;
+      const k = EVENT[e.kind] || EVENT.annotated, body = `<div class="ic" style="--c:${k.c}">${k.icon}</div><div class="tx">${k.text(e)}<div class="tm">${e.actor ? `<b>${esc(e.actor)}</b> · ` : ""}${ago(e.ts)}</div></div>`;
       const enter = this.#seenE.has(e.id) ? "" : " enter", delay = `style="animation-delay:${Math.min(i, 8) * 30}ms"`;
       return e.video_exists && e.kind !== "deleted" ? `<a class="ev${enter}" href="#/v/${e.video_id}" ${delay}>${body}</a>` : `<div class="ev${enter} ${e.video_exists ? "" : "gone"}" ${delay}>${body}</div>`;
     }).join("") || `<div class="dim" style="padding:20px 0">Nothing yet — upload a video and your work will appear here.</div>`;

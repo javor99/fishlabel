@@ -6,8 +6,8 @@ from .api.auth_routes import router as auth_router
 from .api.routes import router
 from .config import Settings
 from .container import build_container
-from .domain.errors import (AuthRequired, Forbidden, InvalidInput, Locked, NotFound, NothingFound, TooManyAttempts,
-                            TrackerUnavailable, UpstreamError)
+from .domain.errors import (AuthRequired, Forbidden, InvalidInput, Locked, NotFound, NothingFound, TooLarge,
+                            TooManyAttempts, TrackerUnavailable, UpstreamError)
 from .domain.models import Role
 from .middleware import AuthGate, OriginCheck, SecurityHeaders
 
@@ -21,13 +21,15 @@ def create_app(settings: Settings | None = None, processor=None, tracker=None, d
     app.include_router(router)
     app.router.on_startup.append(c.similar_service.resume)
 
+    app.router.on_startup.append(lambda: c.video_service.resume_processing(c.jobs.submit))   # finish conversions a restart interrupted
+
     def bootstrap_admin():                       # first start with an empty user table: FISHLABEL_ADMIN_PASSWORD -> "Admin"
         if settings.auth_enabled and settings.bootstrap_admin_password and not c.auth_service.list_users():
             c.auth_service.create_user("Admin", settings.bootstrap_admin_password, Role.ADMIN)
     app.router.on_startup.append(bootstrap_admin)
 
     handlers = {NotFound: 404, InvalidInput: 422, NothingFound: 422, TrackerUnavailable: 503, UpstreamError: 502,
-                AuthRequired: 401, Forbidden: 403}
+                AuthRequired: 401, Forbidden: 403, TooLarge: 413}
     for exc, code in handlers.items():
         app.add_exception_handler(exc, lambda _r, e, code=code: JSONResponse({"detail": str(e)}, status_code=code))
 

@@ -29,7 +29,7 @@ async def get_actor(request: Request, c: Container = Depends(container)) -> Acto
     """Async on purpose: the ContextVar must be set in the request's own task so that sync endpoints (which run in a
     thread pool with a copy of the context) and services can see who is acting."""
     if not c.settings.auth_enabled:
-        set_actor(LOCAL_ACTOR)
+        set_actor(None)                      # single-user local mode: no attribution, no per-user progress
         return LOCAL_ACTOR
     actor = c.auth_service.authenticate(request.cookies.get(COOKIE))
     if actor is None:

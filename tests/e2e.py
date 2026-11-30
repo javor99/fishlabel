@@ -70,6 +70,23 @@ with sync_playwright() as p:
     assert len(saved) == 1, "undo not persisted"
     page.reload(); page.wait_for_selector("#cv"); page.wait_for_timeout(500)
     print("after reload:", page.locator("#time").inner_text())
+    # Two people: while the first still has the video open for editing, a second login must get a read-only view.
+    if os.getenv("FISHLABEL_E2E_PASSWORD2"):
+        vid = page.url.split("/v/")[1]
+        ctx2 = b.new_context(viewport={"width": 1400, "height": 850}, bypass_csp=True)
+        p2 = ctx2.new_page(); p2.on("pageerror", lambda e: errors.append(str(e)))
+        p2.goto(BASE); p2.fill("#pw", os.environ["FISHLABEL_E2E_PASSWORD2"]); p2.click("#go"); p2.wait_for_url(BASE + "/")
+        p2.wait_for_selector(".badge-edit")
+        print("library badge:", p2.locator(".badge-edit").first.inner_text())
+        p2.goto(f"{BASE}/#/v/{vid}"); p2.wait_for_selector("#rolebar:not(.hidden)")
+        print("read-only banner:", p2.locator("#rolebar").inner_text()[:70])
+        p2.wait_for_function("document.querySelector('#vid').readyState >= 2")
+        bx = p2.locator("#cv").bounding_box(); n0 = len(saved)
+        p2.mouse.move(bx["x"] + 300, bx["y"] + 200); p2.mouse.down(); p2.mouse.move(bx["x"] + 380, bx["y"] + 260); p2.mouse.up(); p2.keyboard.press("Delete")
+        p2.wait_for_timeout(1500)
+        again = page.evaluate("id => fetch(`/api/videos/${id}/annotations`).then(r => r.json())", vid)
+        assert len(again) == n0, "a read-only user changed the video"
+        p2.screenshot(path=SHOT.replace(".png", "-readonly.png")); ctx2.close()
     page.goto(BASE + "/#/"); page.wait_for_selector(".card"); print("library:", page.locator(".card .pill").all_inner_texts()[:4])
     b.close()
 print("JS errors:", errors or "none")

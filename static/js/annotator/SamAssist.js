@@ -35,7 +35,7 @@ export class SamAssist extends Emitter {
   get busy() { return this.#abort !== null; }
 
   async requestAt(frame, p, opts = {}) {
-    if (!this.enabled || this.busy || !this.labels.active) return false;
+    if (!this.enabled || this.busy || !this.labels.active || this.store.readOnly) return false;
     this.#abort = new AbortController(); this.pending = { frame, x: p.x, y: p.y };
     this.emit("state", { phase: "waiting" });
     const total = Math.round(this.maxSeconds * this.fps) + 1;

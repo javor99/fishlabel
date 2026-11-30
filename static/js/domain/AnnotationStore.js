@@ -10,6 +10,7 @@ import { UndoHistory } from "./UndoHistory.js";
  */
 export class AnnotationStore extends Emitter {
   version = 0;
+  readOnly = false;            // someone else holds the edit lock: every mutation is refused here, in one place
   constructor(boxes, { fps, frameCount }) {
     super();
     this.boxes = boxes; this.frameCount = frameCount;
@@ -43,9 +44,9 @@ export class AnnotationStore extends Emitter {
 
   /* ---- undoable commands ---- */
   /** Run `fn` as one undoable step. */
-  transaction(fn) { this.history.record(this.boxes); const r = fn(); this.#commit(); return r; }
-  undo() { const s = this.history.undo(this.boxes); if (s) { this.boxes = s; this.#commit(); } }
-  redo() { const s = this.history.redo(this.boxes); if (s) { this.boxes = s; this.#commit(); } }
+  transaction(fn) { if (this.readOnly) return undefined; this.history.record(this.boxes); const r = fn(); this.#commit(); return r; }
+  undo() { if (this.readOnly) return; const s = this.history.undo(this.boxes); if (s) { this.boxes = s; this.#commit(); } }
+  redo() { if (this.readOnly) return; const s = this.history.redo(this.boxes); if (s) { this.boxes = s; this.#commit(); } }
 
   create(frame, rect, label, track = this.nextTrack++) {
     return this.transaction(() => this.#insert(frame, rect, label, track));
@@ -76,7 +77,7 @@ export class AnnotationStore extends Emitter {
   bake(ghosts) { this.transaction(() => ghosts.forEach(g => this.boxes.push({ id: this.nextId++, frame: g.frame, track: g.track, label: g.label, x: g.x, y: g.y, w: g.w, h: g.h }))); }
 
   /** Assisted tracking adds many boxes as ONE undo step: beginAuto() once, then appendAuto() per batch. */
-  beginAuto() { this.history.record(this.boxes); return this.nextTrack++; }
+  beginAuto() { if (this.readOnly) return null; this.history.record(this.boxes); return this.nextTrack++; }
   appendAuto(track, label, items) {
     for (const d of items) {
       const b = { id: this.nextId++, frame: d.frame, track, label, x: d.x, y: d.y, w: d.w, h: d.h, auto: true };
@@ -87,7 +88,7 @@ export class AnnotationStore extends Emitter {
   }
 
   /* ---- live editing (used by drag tools; call beginEdit once, then mutate + touch) ---- */
-  beginEdit() { this.history.record(this.boxes); }
+  beginEdit() { if (this.readOnly) return; this.history.record(this.boxes); }
   /** Promote a ghost to a real keyframe (no separate undo step). */
   materialize(box) {
     if (!box.ghost) return box;

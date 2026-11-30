@@ -1,4 +1,4 @@
-from fastapi import APIRouter, BackgroundTasks, Depends, Request
+from fastapi import APIRouter, Depends, Header, Request
 import json
 from dataclasses import asdict
 
@@ -6,7 +6,7 @@ from fastapi.responses import FileResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 
 from ..container import Container
-from ..domain.errors import Forbidden
+from ..domain.errors import Forbidden, Locked, TooLarge
 from ..domain.models import Actor, Box, Label
 from .deps import container, get_actor, require_admin
 
@@ -23,22 +23,75 @@ class RenameBody(BaseModel):
 
 # ---- videos
 @router.post("/api/videos")
-async def upload(request: Request, bg: BackgroundTasks, name: str = "video", actor: Actor = Depends(get_actor),
+async def upload(request: Request, name: str = "video", actor: Actor = Depends(get_actor),
                  c: Container = Depends(container)):
     """Raw-body upload: the browser streams the File, so large videos never sit in memory."""
+    if int(request.headers.get("content-length") or 0) > c.settings.max_upload_bytes:
+        raise TooLarge(f"Upload is larger than the {c.settings.max_upload_bytes / 1024 ** 3:.0f} GB limit")
     video = await c.video_service.ingest(name, request.stream(), owner_id=actor.user_id)
-    bg.add_task(c.video_service.process, video.id)
+    c.jobs.submit(c.video_service.process, video.id)             # bounded pool: at most FISHLABEL_MAX_JOBS conversions at once
     return {"id": video.id}
 
 
 @router.get("/api/videos")
-def list_videos(c: Container = Depends(container)):
-    return [s.to_dict() for s in c.video_service.list_summaries()]
+def list_videos(actor: Actor = Depends(get_actor), c: Container = Depends(container)):
+    locks = c.lock_service.active()
+    out = []
+    for s in c.video_service.list_summaries():
+        d, lock = s.to_dict(), locks.get(s.video.id)
+        d["editing_by"] = lock.user_name if lock else None             # who has it open for editing right now
+        d["editing_me"] = c.lock_service.is_mine(lock, actor.session_id)
+        out.append(d)
+    return out
 
 
 @router.get("/api/videos/{vid}")
 def get_video(vid: str, c: Container = Depends(container)):
-    return c.video_service.get(vid).to_dict()
+    return c.video_service.for_user(c.video_service.get(vid)).to_dict()
+
+
+# ---- edit locks: one editor per video at a time; everyone else opens it read-only
+class LockBody(BaseModel):
+    tab: str = Field(default="", max_length=64)
+
+
+@router.post("/api/videos/{vid}/lock")
+def lock_acquire(vid: str, body: LockBody, actor: Actor = Depends(get_actor), c: Container = Depends(container)):
+    c.video_service.get(vid)
+    lock = c.lock_service.acquire(vid, actor, body.tab)
+    return {"token": lock.token, "heartbeat_s": c.lock_service.ttl / 3, "ttl_s": c.lock_service.ttl}
+
+
+@router.put("/api/videos/{vid}/lock")
+def lock_heartbeat(vid: str, x_lock_token: str | None = Header(default=None), c: Container = Depends(container)):
+    c.lock_service.heartbeat(vid, x_lock_token)
+    return {"ok": True}
+
+
+@router.delete("/api/videos/{vid}/lock")
+def lock_release(vid: str, x_lock_token: str | None = Header(default=None), c: Container = Depends(container)):
+    c.lock_service.release(vid, x_lock_token)
+    return {"ok": True}
+
+
+@router.get("/api/videos/{vid}/lock")
+def lock_status(vid: str, actor: Actor = Depends(get_actor), c: Container = Depends(container)):
+    lock = c.lock_service.holder(vid)
+    return {"holder": lock.user_name if lock else None, "mine": c.lock_service.is_mine(lock, actor.session_id)}
+
+
+@router.post("/api/videos/{vid}/lock/force")
+def lock_force(vid: str, _: Actor = Depends(require_admin), c: Container = Depends(container)):
+    """Admin: take the video away from whoever has it (their next save is refused and their editor turns read-only)."""
+    c.lock_service.force(vid)
+    return {"ok": True}
+
+
+def _block_if_others_editing(c: Container, actor: Actor, vid: str | None = None) -> None:
+    """Bulk changes (delete a video, rename/delete a species everywhere) must not pull the rug from under an editor."""
+    others = [l for l in c.lock_service.held_by_others(actor.session_id) if vid is None or l.video_id == vid]
+    if others:
+        raise Locked(f"{others[0].user_name} is editing right now - try again when they've finished", others[0].user_name)
 
 
 def _own_or_admin(c: Container, vid: str, actor: Actor) -> None:
@@ -68,6 +121,7 @@ def activity(limit: int = 40, c: Container = Depends(container)):
 @router.delete("/api/videos/{vid}")
 def delete(vid: str, actor: Actor = Depends(get_actor), c: Container = Depends(container)):
     _own_or_admin(c, vid, actor)
+    _block_if_others_editing(c, actor, vid)
     c.video_service.delete(vid)
     return {"ok": True}
 
@@ -90,7 +144,11 @@ def get_annotations(vid: str, c: Container = Depends(container)):
 
 
 @router.put("/api/videos/{vid}/annotations")
-def put_annotations(vid: str, boxes: list[Box], c: Container = Depends(container)):
+def put_annotations(vid: str, boxes: list[Box], actor: Actor = Depends(get_actor), x_lock_token: str | None = Header(default=None),
+                    c: Container = Depends(container)):
+    """Whole-list replace, so only the current editor may do it (the lock token proves it). Auth-off (local) mode skips it."""
+    if c.settings.auth_enabled:
+        c.lock_service.require(vid, x_lock_token)
     return {"ok": True, "n": c.annotation_service.replace(vid, boxes)}
 
 
@@ -115,13 +173,15 @@ def labels_usage(c: Container = Depends(container)):
 
 
 @router.post("/api/labels/delete")
-def labels_delete(body: LabelNameBody, _: Actor = Depends(require_admin), c: Container = Depends(container)):
+def labels_delete(body: LabelNameBody, actor: Actor = Depends(require_admin), c: Container = Depends(container)):
     """Delete a species and every box of that species in every video."""
+    _block_if_others_editing(c, actor)
     return c.label_service.delete(body.name)
 
 
 @router.post("/api/labels/rename")
-def labels_rename(body: LabelRenameBody, _: Actor = Depends(require_admin), c: Container = Depends(container)):
+def labels_rename(body: LabelRenameBody, actor: Actor = Depends(require_admin), c: Container = Depends(container)):
+    _block_if_others_editing(c, actor)
     return c.label_service.rename(body.old, body.new)
 
 

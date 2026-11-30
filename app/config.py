@@ -22,6 +22,9 @@ class Settings:
     session_days: float = 14
     scrypt_n: int = 2 ** 14             # password hashing cost
     min_password: int = 4
+    max_jobs: int = 2                   # video conversions running at once (ffmpeg is CPU heavy)
+    max_upload_bytes: int = 20 * 1024 ** 3
+    lock_ttl: float = 45.0              # seconds without a heartbeat before someone else may take over editing
     login_max_failures: int = 5         # wrong passwords per client per 10 minutes before a lock-out
     trust_proxy: bool = False           # read the client address from X-Forwarded-For (only behind your own proxy)
     allowed_origins: tuple = ()         # extra Origins allowed to make changing requests (same-origin is always allowed)
@@ -45,6 +48,8 @@ class Settings:
                    bootstrap_admin_password=os.getenv("FISHLABEL_ADMIN_PASSWORD") or None,
                    cookie_secure=os.getenv("FISHLABEL_COOKIE_SECURE", "0") in ("1", "true", "yes"),
                    session_days=float(os.getenv("FISHLABEL_SESSION_DAYS", "14")),
+                   max_jobs=int(os.getenv("FISHLABEL_MAX_JOBS", "2")),
+                   max_upload_bytes=int(float(os.getenv("FISHLABEL_MAX_UPLOAD_GB", "20")) * 1024 ** 3),
                    trust_proxy=os.getenv("FISHLABEL_TRUST_PROXY", "0") in ("1", "true", "yes"),
                    allowed_origins=tuple(o.strip() for o in os.getenv("FISHLABEL_ALLOWED_ORIGINS", "").split(",") if o.strip()),
                    openai_api_key=_openai_key(), describe_model=os.getenv("FISHLABEL_DESCRIBE_MODEL", "gpt-6-astra"))

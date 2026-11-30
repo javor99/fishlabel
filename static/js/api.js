@@ -11,9 +11,28 @@ export class ApiClient {
   async #json(url, { method = "GET", body } = {}) {
     const r = await fetch(url, body === undefined ? { method } : { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
     if (r.status === 401) toLogin();
-    if (!r.ok) throw new Error(await detail(r));
+    if (!r.ok) throw Object.assign(new Error(await detail(r)), { status: r.status });
     return r.json();
   }
+  lockTokens = {};                                     // videoId -> edit-lock token, sent with every save
+  /** Take the editing lock. 423 means someone else has it (the error carries .status and the holder in .message). */
+  async lockAcquire(id, tab) {
+    const r = await fetch(`/api/videos/${id}/lock`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ tab }) });
+    if (r.status === 401) toLogin();
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw Object.assign(new Error(d.detail ?? r.statusText), { status: r.status, holder: d.holder });
+    this.lockTokens[id] = d.token; return d;
+  }
+  async lockBeat(id) {
+    const r = await fetch(`/api/videos/${id}/lock`, { method: "PUT", headers: { "X-Lock-Token": this.lockTokens[id] ?? "" } });
+    if (r.status === 401) toLogin();
+    if (!r.ok) { const d = await r.json().catch(() => ({})); throw Object.assign(new Error(d.detail ?? r.statusText), { status: r.status, holder: d.holder }); }
+  }
+  lockRelease(id) {                                    // keepalive: still sent while the tab is closing
+    const t = this.lockTokens[id]; delete this.lockTokens[id];
+    if (t) fetch(`/api/videos/${id}/lock`, { method: "DELETE", headers: { "X-Lock-Token": t }, keepalive: true }).catch(() => {});
+  }
+  lockForce(id) { return this.#json(`/api/videos/${id}/lock/force`, { method: "POST" }); }
   /** Who am I? Sends the visitor to the login page when not signed in. */
   async start() {
     const s = await (await fetch("/api/session")).json();
@@ -33,7 +52,12 @@ export class ApiClient {
   renameVideo(id, name) { return this.#json(`/api/videos/${id}`, { method: "PATCH", body: { name } }); }
   deleteVideo(id) { return this.#json(`/api/videos/${id}`, { method: "DELETE" }); }
   getAnnotations(id) { return this.#json(`/api/videos/${id}/annotations`); }
-  saveAnnotations(id, boxes) { return this.#json(`/api/videos/${id}/annotations`, { method: "PUT", body: boxes }); }
+  async saveAnnotations(id, boxes) {
+    const r = await fetch(`/api/videos/${id}/annotations`, { method: "PUT", headers: { "Content-Type": "application/json", "X-Lock-Token": this.lockTokens[id] ?? "" }, body: JSON.stringify(boxes) });
+    if (r.status === 401) toLogin();
+    if (!r.ok) throw Object.assign(new Error(await detail(r)), { status: r.status });
+    return r.json();
+  }
   getLabels() { return this.#json("/api/labels"); }
   labelUsage() { return this.#json("/api/labels/usage"); }
   deleteLabel(name) { return this.#json("/api/labels/delete", { method: "POST", body: { name } }); }

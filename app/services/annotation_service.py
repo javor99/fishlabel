@@ -5,6 +5,7 @@ import time
 from ..domain.errors import InvalidInput, NotFound
 from ..domain.models import Box, Label
 from ..domain.ports import AnnotationRepository, LabelRepository, VideoRepository
+from .context import actor_name
 
 
 class AnnotationService:
@@ -24,6 +25,12 @@ class AnnotationService:
     def replace(self, video_id: str, boxes: list[Box]) -> int:
         v = self._require(video_id)
         before = {b.id: b for b in self.annotations.get(video_id) if b.id is not None}
+        who = actor_name()
+        for b in boxes:                                    # who drew it: stamped once, when the box first appears
+            if b.by is None and b.id in before:
+                b.by = before[b.id].by                     # a client that doesn't echo "by" must not erase it
+            elif who and b.by is None:
+                b.by = who
         self.annotations.replace(video_id, boxes)
         if self.activity:
             after = {b.id: b for b in boxes if b.id is not None}

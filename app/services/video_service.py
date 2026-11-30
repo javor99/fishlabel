@@ -5,16 +5,18 @@ import uuid
 from pathlib import Path
 from typing import AsyncIterator
 
-from ..domain.errors import NotFound
+from ..domain.errors import NotFound, TooLarge
 from ..domain.models import Video, VideoStatus, VideoSummary
 from ..domain.ports import AnnotationRepository, MediaStorage, VideoProcessor, VideoRepository
+from .context import current_actor
 
 
 class VideoService:
     def __init__(self, videos: VideoRepository, annotations: AnnotationRepository,
-                 storage: MediaStorage, processor: VideoProcessor, activity=None):
+                 storage: MediaStorage, processor: VideoProcessor, activity=None, max_upload_bytes: int = 20 * 1024 ** 3):
         self.videos, self.annotations, self.storage, self.processor = videos, annotations, storage, processor
         self.activity = activity                       # optional ActivityLog
+        self.max_upload_bytes = max_upload_bytes
 
     def _log(self, kind, video, detail=None, coalesce=False):
         if self.activity:
@@ -26,9 +28,23 @@ class VideoService:
             raise NotFound(f"video {video_id} not found")
         return v
 
+    def for_user(self, v: Video, progress: dict | None = None) -> Video:
+        """Show *this user's* place in the video (everyone has their own 'continue where you left off')."""
+        a = current_actor()
+        if a:
+            p = (progress if progress is not None else self.videos.get_progress(a.user_id)).get(v.id)
+            if p:
+                v.last_frame, v.last_opened = p
+            else:
+                v.last_frame, v.last_opened = 0, None
+        return v
+
     def list_summaries(self) -> list[VideoSummary]:
         out = []
+        a = current_actor()
+        progress = self.videos.get_progress(a.user_id) if a else None
         for v in self.videos.list():
+            self.for_user(v, progress)
             boxes = self.annotations.get(v.id)
             labels: dict = {}
             label_frames: dict = {}
@@ -45,11 +61,37 @@ class VideoService:
     async def ingest(self, filename: str, chunks: AsyncIterator[bytes], owner_id: str | None = None) -> Video:
         """Store the upload and register it; processing happens later via process()."""
         video_id, now = uuid.uuid4().hex[:10], time.time()
-        await self.storage.save_upload(video_id, filename, chunks)
+        total = 0
+
+        async def limited():                           # refuse (and clean up) uploads over the size limit
+            nonlocal total
+            async for chunk in chunks:
+                total += len(chunk)
+                if total > self.max_upload_bytes:
+                    raise TooLarge(f"Upload is larger than the {self.max_upload_bytes / 1024 ** 3:.0f} GB limit")
+                yield chunk
+        try:
+            await self.storage.save_upload(video_id, filename, limited())
+        except BaseException:                          # too large, or the browser dropped the connection: no half files
+            self.storage.delete(video_id)
+            raise
         video = Video(id=video_id, name=Path(filename).stem or "video", created=now, updated=now, created_by=owner_id)
         self.videos.add(video)
         self._log("uploaded", video)
         return video
+
+    def resume_processing(self, submit) -> int:
+        """After a restart: videos left in 'processing' are re-queued, or failed if their upload file is gone."""
+        n = 0
+        for v in self.videos.list():
+            if v.status != VideoStatus.PROCESSING:
+                continue
+            if self.storage.original_file(v.id) is not None:
+                submit(self.process, v.id); n += 1
+            else:
+                v.mark_failed("interrupted by a restart - please upload again")
+                self.videos.save(v)
+        return n
 
     def process(self, video_id: str) -> None:
         video = self.get(video_id)
@@ -75,10 +117,18 @@ class VideoService:
     def touch_progress(self, video_id: str, frame: int | None) -> Video:
         """Remember where the user was (server-side, so it follows them across browsers)."""
         v = self.get(video_id)
-        if frame is not None and v.frames:
-            v.last_frame = max(0, min(int(frame), v.frames - 1))
-        v.last_opened = time.time()
-        self.videos.save(v)
+        frame = max(0, min(int(frame), v.frames - 1)) if frame is not None and v.frames else None
+        a, now = current_actor(), time.time()
+        if a:                                          # per user: one person's position never moves another's
+            if frame is None:
+                frame = (self.videos.get_progress(a.user_id).get(v.id) or (0, None))[0]
+            self.videos.set_progress(v.id, a.user_id, frame, now)
+            v.last_frame, v.last_opened = frame, now
+        else:
+            if frame is not None:
+                v.last_frame = frame
+            v.last_opened = now
+            self.videos.save(v)
         return v
 
     def delete(self, video_id: str) -> None:

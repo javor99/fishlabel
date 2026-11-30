@@ -44,3 +44,7 @@ class Locked(DomainError):
     def __init__(self, message: str, holder: str | None = None):
         super().__init__(message)
         self.holder = holder
+
+
+class TooLarge(DomainError):
+    """Upload exceeds the configured size limit (HTTP 413)."""

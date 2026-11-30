@@ -73,6 +73,21 @@ Password-only sign in: each account has its own unique password, so the password
   their own uploads). `Settings.auth_enabled=False` (tests, `FISHLABEL_AUTH=0`) runs as a local admin.
 - Accounts are managed in the UI (Team dialog) or `python -m app.manage`.
 
+## Several people at once (stage 8)
+Designed for ~5 simultaneous users on a few accounts, one uvicorn process (in-memory state such as running SAM jobs lives there).
+- **One editor per video.** `LockService` + `video_locks` table. The browser takes the lock when it opens a video, heartbeats
+  every ttl/3 (15 s), and sends the lock token (`X-Lock-Token`) with every save; `PUT annotations` is refused without it
+  (423). The lock belongs to a login session *and* a browser tab, so two people on one account are kept apart. TTL (45 s)
+  only decides when someone else may take over; a sleeping tab nobody replaced can still save. Others open the video
+  read-only (`AnnotationStore.readOnly` refuses every mutation in one place; the UI dims the tools). Admins can take over.
+- Whole-list `PUT` plus the lock means no lost updates. Bulk operations (rename/delete species, delete a video) are refused
+  while someone else is editing.
+- **Per user:** "continue where you left off" (`progress` table). **Attribution:** boxes carry `by`, history events carry
+  `actor` (coalesced per person).
+- **Background work:** `JobQueue` (bounded pool, `FISHLABEL_MAX_JOBS`, default 2) runs video conversion; conversions a
+  restart interrupted are re-queued at startup. SQLite is in WAL mode with a 30 s busy timeout. Uploads are capped
+  (`FISHLABEL_MAX_UPLOAD_GB`, default 20) and half-written files are removed.
+
 ## Front end (no build step)
 - `domain/`: `AnnotationStore` (boxes, tracks, interpolation, undo, screen time), `TrackIndex`, `Interpolator`, `LabelCatalog`.
 - `annotator/`: `Player` (frame-accurate video), `Viewport`, `StageRenderer` + `Timeline` (canvas), `tools.js` + `InteractionController`

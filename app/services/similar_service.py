@@ -25,6 +25,7 @@ class SimilarService:
         self.videos, self.annotations, self.assist, self.searcher = videos, annotations, assist, searcher
         self.repo, self.activity, self.poll_seconds = repo, activity, poll_seconds
         self._cancelled: set[str] = set()
+        self._cancel_lock = threading.Lock()
 
     # ------------------------------------------------------------------ start / lifecycle
     def start(self, video_id: str, track: int, interval_s: float = 2.0, prompts: list[str] | None = None,
@@ -76,7 +77,7 @@ class SimilarService:
                     raise UpstreamError(f"Could not send the video to the GPU: {st['detail']}")
                 scan.stage = f"{st['detail'] or 'preparing'}" + (f" {round(100 * st['pct'])}%" if st["pct"] else "")
                 self.repo.save(scan)
-                if time.time() > deadline or scan.id in self._cancelled:
+                if time.time() > deadline or self._is_cancelled(scan.id):
                     raise UpstreamError("preparing the video took too long")
                 time.sleep(1)
             scan = self.repo.get(scan_id)
@@ -114,7 +115,7 @@ class SimilarService:
     def _fail(self, scan, message: str) -> None:
         if scan is None:
             return
-        scan.state = "cancelled" if scan.id in self._cancelled else "error"
+        scan.state = "cancelled" if self._is_cancelled(scan.id) else "error"
         scan.error, scan.finished = None if scan.state == "cancelled" else message, time.time()
         self.repo.save(scan)
 
@@ -179,9 +180,14 @@ class SimilarService:
                 "reference_screen_time_s": round(sum(s.duration for s in scenes if s.is_reference), 2)}
 
     # ------------------------------------------------------------------ actions
+    def _is_cancelled(self, scan_id: str) -> bool:
+        with self._cancel_lock:
+            return scan_id in self._cancelled
+
     def cancel(self, scan_id: str) -> None:
         scan = self.get(scan_id)
-        self._cancelled.add(scan_id)
+        with self._cancel_lock:
+            self._cancelled.add(scan_id)
         if scan.remote_id and scan.state == "running":
             self.searcher.cancel(scan.remote_id)
         if scan.state in ("preparing", "running"):

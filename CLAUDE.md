@@ -18,6 +18,11 @@ not catch a deleted panel or a broken template. Never point tests at the real `d
 `auth_enabled` defaults to **True**: tests build `Settings(..., auth_enabled=False, scrypt_n=16)`. e2e needs
 `FISHLABEL_E2E_PASSWORD` and a server started with `FISHLABEL_ADMIN_PASSWORD`. Never put real passwords in git or tests.
 
+## Multi-user rules
+- Saving annotations needs the edit lock (`X-Lock-Token`); never add a write path that bypasses `LockService`.
+- Per-user state (progress) goes through `current_actor()` (`services/context.py`); `auth_enabled=False` means no actor.
+- Heavy background work goes through `JobQueue`, not raw threads or `BackgroundTasks`.
+
 ## Layout (details in ARCHITECTURE.md)
 - `app/domain` models + ports (interfaces) · `app/services` logic · `app/infrastructure` SQLite/ffmpeg/HTTP adapters ·
   `app/api/routes.py` thin HTTP · `app/container.py` the ONLY place concrete classes are wired.
