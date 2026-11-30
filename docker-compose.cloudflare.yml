@@ -1,0 +1,22 @@
+# Cloudflare Tunnel instead of Caddy (no ports opened on the server; Cloudflare provides HTTPS):
+#   docker compose -f docker-compose.cloudflare.yml up -d --build        (needs .env with CLOUDFLARE_TUNNEL_TOKEN)
+services:
+  app:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      FISHLABEL_COOKIE_SECURE: "1"
+      FISHLABEL_TRUST_PROXY: "1"            # client address from Cloudflare's X-Forwarded-For; the app port is not published
+    volumes: [fishlabel-data:/data]
+    expose: ["8000"]
+    extra_hosts: ["host.docker.internal:host-gateway"]
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    restart: unless-stopped
+    depends_on: [app]
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN}
+volumes:
+  fishlabel-data:

@@ -22,6 +22,19 @@ Passwords are checked by the password alone, so each account needs its own and t
 not short names.** The login locks a client out after 5 wrong tries per 10 minutes, but a guessable password is still the
 weakest part of the system.
 
+## Cloudflare (Tunnel)
+Cloudflare Workers/Pages can't run this app (ffmpeg, SQLite, huge uploads), but a **Cloudflare Tunnel** works well: no open
+ports, Cloudflare provides HTTPS, and you can add Cloudflare Access on top.
+1. Cloudflare dashboard → Zero Trust → Networks → Tunnels → *Create a tunnel* (Cloudflared). Copy the token.
+2. Add a **Public hostname** (e.g. `labels.yourdomain.com`) with service `http://app:8000`.
+3. Put `CLOUDFLARE_TUNNEL_TOKEN=...` and `FISHLABEL_ADMIN_PASSWORD=...` in `.env`, then
+   `docker compose -f docker-compose.cloudflare.yml up -d --build`.
+
+**Upload limit:** Cloudflare's proxy rejects request bodies over **100 MB** on Free/Pro (200 MB Pro, 500 MB Business), which
+blocks normal video uploads. Options: (a) upload from the server side (`scp` a file and register it — not built yet),
+(b) a second hostname that is *not* proxied (DNS-only, via Caddy as above) used just for uploads, (c) a paid plan, or
+(d) chunked uploads in the app (not built yet). Everything else (login, labelling, SAM streaming) is fine through the tunnel.
+
 ## Non-Docker
 `deploy/fishlabel.service` is a systemd unit; put Caddy or nginx in front (HTTPS, and `proxy_buffering off` for the SAM
 progress stream) and set `FISHLABEL_COOKIE_SECURE=1` and `FISHLABEL_TRUST_PROXY=1`.
