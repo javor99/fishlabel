@@ -11,8 +11,9 @@ class Router {
     this.current?.unmount(); this.modal.classList.add("hidden"); this.modal.onclick = null;
     const m = location.hash.match(/^#\/v\/(\w+)/);
     if (m) { this.ocean.stop(); this.current = new AnnotatorView(this.root, this.api, m[1], this.modal); }
-    else { this.ocean.start(); this.current = new LibraryView(this.root, this.api); scrollTo(0, 0); }
+    else { this.ocean.start(); this.current = new LibraryView(this.root, this.api, this.modal); scrollTo(0, 0); }
     this.current.mount();
   }
 }
-new Router(document.getElementById("app"), new ApiClient(), document.getElementById("modal"), new Ocean(document.getElementById("ocean")));
+const api = new ApiClient();
+if (await api.start()) new Router(document.getElementById("app"), api, document.getElementById("modal"), new Ocean(document.getElementById("ocean")));

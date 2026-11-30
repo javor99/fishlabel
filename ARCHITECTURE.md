@@ -60,6 +60,19 @@ DINOv2 + BioCLIP score each crop against the reference prototype, the threshold 
 The app polls, stores raw hits in `scans`, and derives scenes (`services/scenes.py`, merged hits -> start/end/duration)
 on demand, so the strictness presets and slider are instant. Verdicts (accept/reject) are stored per scene.
 
+## Accounts and login (stage 7)
+Password-only sign in: each account has its own unique password, so the password identifies the account.
+- `AuthService` (services) owns accounts, scrypt-hashed passwords, and server-side sessions (cookie = random token; only its
+  SHA-256 is stored). `LoginThrottle` limits wrong guesses per address and globally. Ports: `PasswordHasher`,
+  `UserRepository`, `SessionRepository`; adapters in `infrastructure/security.py` and `sqlite.py`.
+- `api/deps.py` `get_actor` is a router-level dependency: every `/api` route needs a session. It also sets the request's
+  `Actor` in a ContextVar (`services/context.py`) so services can attribute work.
+- `middleware.py`: `AuthGate` (no static file, not even the JS, is served without a session; only `/login`, `/healthz`),
+  `OriginCheck` (CSRF), `SecurityHeaders` (CSP, nosniff, no framing, HSTS over HTTPS).
+- Roles: **admin** (accounts, delete/rename species, delete anyone's video) and **member** (everything else; may change only
+  their own uploads). `Settings.auth_enabled=False` (tests, `FISHLABEL_AUTH=0`) runs as a local admin.
+- Accounts are managed in the UI (Team dialog) or `python -m app.manage`.
+
 ## Front end (no build step)
 - `domain/`: `AnnotationStore` (boxes, tracks, interpolation, undo, screen time), `TrackIndex`, `Interpolator`, `LabelCatalog`.
 - `annotator/`: `Player` (frame-accurate video), `Viewport`, `StageRenderer` + `Timeline` (canvas), `tools.js` + `InteractionController`

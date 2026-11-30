@@ -1,6 +1,7 @@
 import { $, esc, fmtTime } from "../util.js";
 import { debounce, fmtClock, fmtSpan } from "../ui/format.js";
 import { Toasts } from "../ui/Toasts.js";
+import { UserChip } from "../ui/UserChip.js";
 import { AnnotationStore } from "../domain/AnnotationStore.js";
 import { LabelCatalog } from "../domain/LabelCatalog.js";
 import { Selection } from "../domain/Selection.js";
@@ -46,6 +47,7 @@ export class AnnotatorView {
     }
     this.video = video;
     this.#renderShell();
+    new UserChip($("#uchip"), this.api, this.modal).mount();
     this.#wire(video, boxes, labelList);
     this.#loop();
     this.assist.init();
@@ -231,7 +233,7 @@ export class AnnotatorView {
         <span class="spacer"></span><span id="save" class="status">Saved ✓</span>
         <div class="menu" id="expmenu"><button id="b-export" class="primary">⇩ Export</button>
           <div class="pop">${EXPORTS.map(([k, n, s]) => `<button data-exp="${k}">${n}<small>${s}</small></button>`).join("")}</div></div>
-        <button id="b-help" class="icon ghost" title="Keyboard shortcuts (?)">?</button>
+        <button id="b-help" class="icon ghost" title="Keyboard shortcuts (?)">?</button><span id="uchip"></span>
       </div>
       <div class="main">
         <div class="left">

@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#030c16">
+<meta name="robots" content="noindex">
+<title>FishLabel — sign in</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><text y='26' font-size='26'>🐟</text></svg>">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Sora:wght@600;700;800&display=swap">
+<link rel="stylesheet" href="/login.css">
+</head>
+<body>
+<main class="wrap">
+  <div class="fish a" aria-hidden="true">🐟</div><div class="fish b" aria-hidden="true">🐠</div>
+  <form id="f" class="card" autocomplete="off">
+    <div class="logo"><span class="mark">🐟</span><span>Fish<b>Label</b></span></div>
+    <h1>Welcome back</h1>
+    <p class="sub">Enter your password to continue.</p>
+    <label for="pw" class="sr">Password</label>
+    <input id="pw" type="password" name="password" placeholder="Password" autofocus required maxlength="200" autocomplete="current-password">
+    <button id="go" type="submit">Sign in</button>
+    <p id="msg" class="msg" role="alert" aria-live="polite"></p>
+  </form>
+  <p class="foot">Private workspace · sessions end after 14 days of inactivity</p>
+</main>
+<script src="/login.js"></script>
+</body>
+</html>

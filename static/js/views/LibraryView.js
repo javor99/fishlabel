@@ -1,6 +1,7 @@
 import { $, esc } from "../util.js";
 import { ago, countUp, dur, fmtSpan } from "../ui/format.js";
 import { Toasts } from "../ui/Toasts.js";
+import { UserChip } from "../ui/UserChip.js";
 
 const FISH = `<svg viewBox="0 0 120 60" fill="currentColor"><g transform="translate(120 0) scale(-1 1)">
   <path class="tail" d="M88 30 L119 9 Q111 30 119 51Z"/><path d="M8 30C26 4 70 2 94 30 70 58 26 56 8 30Z"/>
@@ -32,14 +33,14 @@ function annotatedDetail(d) {
 /** Video library: hero, live stats, resume, upload, searchable grid, permanent activity history. */
 export class LibraryView {
   #timer = null; #drag = 0; #off = []; #sig = {}; #seenV = new Set(); #seenE = new Set(); #clock = null;
-  constructor(root, api) { this.root = root; this.api = api; this.q = ""; this.sort = "recent"; this.videos = []; this.labels = []; this.events = []; this.first = true; }
+  constructor(root, api, modal) { this.root = root; this.api = api; this.modal = modal; this.q = ""; this.sort = "recent"; this.videos = []; this.labels = []; this.events = []; this.first = true; }
 
   mount() {
     document.body.classList.remove("in-ann");
     this.root.innerHTML = `
     <div class="lib">
       <div class="nav"><div class="logo"><span class="mark">🐟</span><span>Fish<b>Label</b></span></div><span class="spacer"></span>
-        <span class="pill" id="count"></span></div>
+        <span class="pill" id="count"></span><span id="uchip"></span></div>
       <section class="hero">
         <div class="swim">${SCHOOL.map(([w, t, o, d, dl, c]) => `<div class="fish" style="--w:${w}px;top:${t}%;--o:${o};--t:${d}s;--d:${dl}s;color:${c}">${FISH}</div>`).join("")}</div>
         <h1>Label the <em>deep</em>,<br>one click at a time.</h1>
@@ -62,6 +63,7 @@ export class LibraryView {
       </div>
     </div>
     <div class="dropall" id="dropall"><span>🌊</span>Drop to upload</div>`;
+    new UserChip($("#uchip"), this.api, this.modal).mount();
     const file = $("#file");
     $("#upbtn").onclick = $("#drop").onclick = () => file.click();
     $("#tourbtn").onclick = () => $("#library").scrollIntoView({ behavior: "smooth", block: "start" });

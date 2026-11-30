@@ -9,6 +9,62 @@ from typing import Optional
 from pydantic import BaseModel, Field
 
 
+class Role(str, Enum):
+    ADMIN = "admin"
+    MEMBER = "member"
+
+
+@dataclass
+class User:
+    id: str
+    name: str
+    role: Role
+    password_hash: str
+    active: bool = True
+    created: float = 0.0
+    last_login: Optional[float] = None
+
+    def public(self) -> dict:
+        return {"id": self.id, "name": self.name, "role": self.role.value, "active": self.active,
+                "created": self.created, "last_login": self.last_login}
+
+
+@dataclass(frozen=True)
+class Actor:
+    """Who is making the current request (a user, via one login session)."""
+    user_id: str
+    name: str
+    role: Role
+    session_id: str
+
+    @property
+    def is_admin(self) -> bool:
+        return self.role == Role.ADMIN
+
+
+@dataclass
+class SessionInfo:
+    id: str                       # sha256 of the cookie token (the token itself is never stored)
+    user_id: str
+    created: float
+    expires: float
+    last_seen: float
+    ip: str = ""
+    agent: str = ""
+
+
+@dataclass
+class VideoLock:
+    """One session at a time may edit a video; others view it read-only."""
+    video_id: str
+    session_id: str
+    user_id: str
+    user_name: str
+    token: str
+    acquired: float
+    heartbeat: float
+
+
 class VideoStatus(str, Enum):
     PROCESSING = "processing"
     READY = "ready"
@@ -41,8 +97,9 @@ class Video:
     duration: Optional[float] = None
     created: float = 0.0
     updated: float = 0.0
-    last_frame: int = 0                # where the user left off
+    last_frame: int = 0                # where the (current) user left off
     last_opened: Optional[float] = None
+    created_by: Optional[str] = None   # user id of the uploader
 
     def mark_ready(self, meta: VideoMeta, now: float) -> None:
         self.status, self.error = VideoStatus.READY, None
@@ -77,6 +134,7 @@ class Box(BaseModel):
     h: float = Field(ge=0)
     note: Optional[str] = None
     end: Optional[bool] = None
+    by: Optional[str] = None      # who created this box (a user name)
     auto: Optional[bool] = None   # produced by the assisted tracker (needs human review)
 
 
@@ -106,6 +164,7 @@ class ActivityEvent:
     detail: dict = field(default_factory=dict)
     ts: float = 0.0
     id: Optional[int] = None
+    actor: Optional[str] = None   # which user did it
 
 
 @dataclass

@@ -13,10 +13,25 @@ errors = []
 
 with sync_playwright() as p:
     b = p.chromium.launch(executable_path=os.getenv("CHROME_PATH") or None, args=["--no-sandbox", "--autoplay-policy=no-user-gesture-required"])
-    page = b.new_page(viewport={"width": 1400, "height": 850})
+    # Pass 1 - the app's real Content-Security-Policy is enforced: login page + library must load without violations.
+    strict = b.new_page(viewport={"width": 1400, "height": 850})
+    strict.on("pageerror", lambda e: errors.append(str(e)))
+    strict.on("console", lambda m: m.type == "error" and errors.append(m.text))
+    strict.goto(BASE)
+    if "/login" in strict.url:                                 # auth is on: wrong password first, then the right one
+        strict.fill("#pw", "definitely-wrong"); strict.click("#go"); strict.wait_for_selector("#msg:has-text(\"isn't right\")")
+        strict.fill("#pw", os.environ["FISHLABEL_E2E_PASSWORD"]); strict.click("#go"); strict.wait_for_url(BASE + "/")
+    strict.wait_for_selector("#uchip .un"); print("signed in as:", strict.locator("#uchip .un").inner_text())
+    strict.wait_for_selector(".lib"); strict.context.close()
+    errors[:] = [e for e in errors if "401" not in e]          # the deliberate wrong password logs one 401 line
+    # Pass 2 - scripted drawing steps need string evaluation, which the CSP (rightly) forbids, so bypass it here.
+    ctx = b.new_context(viewport={"width": 1400, "height": 850}, bypass_csp=True)
+    page = ctx.new_page()
     page.on("pageerror", lambda e: errors.append(str(e)))
     page.on("console", lambda m: m.type == "error" and errors.append(m.text))
     page.goto(BASE)
+    if "/login" in page.url:
+        page.fill("#pw", os.environ["FISHLABEL_E2E_PASSWORD"]); page.click("#go"); page.wait_for_url(BASE + "/")
     page.set_input_files("#file", VIDEO)
     page.wait_for_selector(".card[data-ready]", timeout=30000)
     # open the video THIS test uploaded (by name) - never whichever card happens to be first
@@ -47,11 +62,11 @@ with sync_playwright() as p:
     page.wait_for_function("document.querySelector('#save').textContent.includes('Saved')", timeout=8000)
     page.screenshot(path=SHOT)
     print("frame label:", page.locator("#time").inner_text())
-    saved = json.load(urllib.request.urlopen(f"{BASE}/api/videos/{page.url.split('/v/')[1]}/annotations"))
+    saved = page.evaluate("id => fetch(`/api/videos/${id}/annotations`).then(r => r.json())", page.url.split("/v/")[1])
     print("saved boxes:", [(s["frame"], s["track"], s["label"]) for s in saved])
     assert len(saved) == 2
     page.keyboard.press("Control+z"); page.wait_for_timeout(1200)
-    saved = json.load(urllib.request.urlopen(f"{BASE}/api/videos/{page.url.split('/v/')[1]}/annotations"))
+    saved = page.evaluate("id => fetch(`/api/videos/${id}/annotations`).then(r => r.json())", page.url.split("/v/")[1])
     assert len(saved) == 1, "undo not persisted"
     page.reload(); page.wait_for_selector("#cv"); page.wait_for_timeout(500)
     print("after reload:", page.locator("#time").inner_text())

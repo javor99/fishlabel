@@ -6,13 +6,11 @@ from fastapi.responses import FileResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 
 from ..container import Container
-from ..domain.models import Box, Label
+from ..domain.errors import Forbidden
+from ..domain.models import Actor, Box, Label
+from .deps import container, get_actor, require_admin
 
-router = APIRouter()
-
-
-def container(request: Request) -> Container:
-    return request.app.state.container
+router = APIRouter(dependencies=[Depends(get_actor)])        # everything below needs a signed-in user
 
 
 class ProgressBody(BaseModel):
@@ -25,9 +23,10 @@ class RenameBody(BaseModel):
 
 # ---- videos
 @router.post("/api/videos")
-async def upload(request: Request, bg: BackgroundTasks, name: str = "video", c: Container = Depends(container)):
+async def upload(request: Request, bg: BackgroundTasks, name: str = "video", actor: Actor = Depends(get_actor),
+                 c: Container = Depends(container)):
     """Raw-body upload: the browser streams the File, so large videos never sit in memory."""
-    video = await c.video_service.ingest(name, request.stream())
+    video = await c.video_service.ingest(name, request.stream(), owner_id=actor.user_id)
     bg.add_task(c.video_service.process, video.id)
     return {"id": video.id}
 
@@ -42,8 +41,15 @@ def get_video(vid: str, c: Container = Depends(container)):
     return c.video_service.get(vid).to_dict()
 
 
+def _own_or_admin(c: Container, vid: str, actor: Actor) -> None:
+    """Members may change only videos they uploaded; admins may change any (older videos without an owner: admin only)."""
+    if not actor.is_admin and c.video_service.get(vid).created_by != actor.user_id:
+        raise Forbidden("Only the person who uploaded this video (or an admin) can do that")
+
+
 @router.patch("/api/videos/{vid}")
-def rename(vid: str, body: RenameBody, c: Container = Depends(container)):
+def rename(vid: str, body: RenameBody, actor: Actor = Depends(get_actor), c: Container = Depends(container)):
+    _own_or_admin(c, vid, actor)
     return c.video_service.rename(vid, body.name).to_dict()
 
 
@@ -60,7 +66,8 @@ def activity(limit: int = 40, c: Container = Depends(container)):
 
 
 @router.delete("/api/videos/{vid}")
-def delete(vid: str, c: Container = Depends(container)):
+def delete(vid: str, actor: Actor = Depends(get_actor), c: Container = Depends(container)):
+    _own_or_admin(c, vid, actor)
     c.video_service.delete(vid)
     return {"ok": True}
 
@@ -108,18 +115,23 @@ def labels_usage(c: Container = Depends(container)):
 
 
 @router.post("/api/labels/delete")
-def labels_delete(body: LabelNameBody, c: Container = Depends(container)):
+def labels_delete(body: LabelNameBody, _: Actor = Depends(require_admin), c: Container = Depends(container)):
     """Delete a species and every box of that species in every video."""
     return c.label_service.delete(body.name)
 
 
 @router.post("/api/labels/rename")
-def labels_rename(body: LabelRenameBody, c: Container = Depends(container)):
+def labels_rename(body: LabelRenameBody, _: Actor = Depends(require_admin), c: Container = Depends(container)):
     return c.label_service.rename(body.old, body.new)
 
 
 @router.put("/api/labels")
-def put_labels(labels: list[Label], c: Container = Depends(container)):
+def put_labels(labels: list[Label], actor: Actor = Depends(get_actor), c: Container = Depends(container)):
+    """Anyone may add, recolour and reorder species; removing one (which orphans its boxes) is an admin action."""
+    if not actor.is_admin:
+        keep = {l.name for l in labels}
+        if any(l.name not in keep for l in c.label_service.list()):
+            raise Forbidden("Only an admin can remove species")
     return c.label_service.replace(labels)
 
 

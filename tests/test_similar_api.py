@@ -35,7 +35,7 @@ def cand(t, score): return {"t": t, "score": score, "prob": .9, "box": [10, 10, 
 
 
 def make(tmp_path, searcher):
-    return TestClient(create_app(Settings(data_dir=tmp_path / "d", static_dir=tmp_path), tracker=FakeTracker(), searcher=searcher))
+    return TestClient(create_app(Settings(data_dir=tmp_path / "d", static_dir=tmp_path, auth_enabled=False, scrypt_n=16), tracker=FakeTracker(), searcher=searcher))
 
 
 def seed(c, sample_video):
@@ -100,7 +100,7 @@ def test_bad_requests(tmp_path, sample_video):
         assert c.post(f"/api/videos/{vid}/similar", json={"track": 99}).status_code == 422          # no such track
         assert c.post(f"/api/videos/{vid}/similar", json={"track": 7, "interval_s": 0.1}).status_code == 422
         assert c.post("/api/videos/nope/similar", json={"track": 7}).status_code == 404
-    with TestClient(create_app(Settings(data_dir=tmp_path / "off", static_dir=tmp_path), tracker=FakeTracker())) as c:   # no worker
+    with TestClient(create_app(Settings(data_dir=tmp_path / "off", static_dir=tmp_path, auth_enabled=False, scrypt_n=16), tracker=FakeTracker())) as c:   # no worker
         vid = seed(c, sample_video)
         assert c.post(f"/api/videos/{vid}/similar", json={"track": 7}).status_code == 503
 
@@ -119,7 +119,7 @@ def test_a_worker_failure_becomes_a_readable_error(tmp_path, sample_video):
 def test_restart_resumes_running_scans_and_fails_the_ones_that_never_started(tmp_path, sample_video):
     from app.domain.models import SimilarScan
     from app.container import build_container
-    cfg = Settings(data_dir=tmp_path / "d", static_dir=tmp_path)
+    cfg = Settings(data_dir=tmp_path / "d", static_dir=tmp_path, auth_enabled=False, scrypt_n=16)
     s = FakeSearcher([cand(1.0, .9)])
     cont = build_container(cfg, tracker=FakeTracker(), searcher=s)
     cont.similar_service.repo.save(SimilarScan(id="run1", video_id="v", track=1, label="X", state="running", remote_id="remote1", created=1.0))

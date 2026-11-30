@@ -42,11 +42,11 @@ class VideoService:
                                     round(len({b.frame for b in boxes}) / fps, 2), round(len({b.frame for b in boxes if b.auto}) / fps, 2)))
         return out
 
-    async def ingest(self, filename: str, chunks: AsyncIterator[bytes]) -> Video:
+    async def ingest(self, filename: str, chunks: AsyncIterator[bytes], owner_id: str | None = None) -> Video:
         """Store the upload and register it; processing happens later via process()."""
         video_id, now = uuid.uuid4().hex[:10], time.time()
         await self.storage.save_upload(video_id, filename, chunks)
-        video = Video(id=video_id, name=Path(filename).stem or "video", created=now, updated=now)
+        video = Video(id=video_id, name=Path(filename).stem or "video", created=now, updated=now, created_by=owner_id)
         self.videos.add(video)
         self._log("uploaded", video)
         return video

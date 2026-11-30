@@ -14,6 +14,18 @@ Everything lives in `data/` (SQLite + the processed videos) and survives restart
   library's History panel - it outlives deleted videos.
 Back it up by copying `data/`.
 
+## Accounts and login
+Everything is behind a password-only login (the password picks the account). Create the first accounts from the command
+line, then manage them in the app (avatar menu → *Team*, admins only):
+```
+FISHLABEL_ADMIN_PASSWORD=... ./run.sh                      # first start with no users: creates admin "Admin"
+python -m app.manage create-user "Ivor" --role admin       # asks for the password (or --password-env VAR)
+python -m app.manage list | set-password NAME | deactivate NAME | delete NAME
+```
+Passwords must be unique and at least 4 characters. Set `FISHLABEL_COOKIE_SECURE=1` behind HTTPS.
+Other settings: `FISHLABEL_AUTH=0` (disable login, local use only), `FISHLABEL_SESSION_DAYS`, `FISHLABEL_TRUST_PROXY=1`,
+`FISHLABEL_ALLOWED_ORIGINS`.
+
 ## Architecture
 
 ```

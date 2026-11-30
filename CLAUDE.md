@@ -14,6 +14,10 @@ CHROME_PATH=<headless chrome> .venv/bin/python tests/e2e.py http://localhost:POR
 **Run the e2e smoke test after any UI change** (use a scratch server with `FISHLABEL_DATA=<tmp> PORT=<free>`): unit tests do
 not catch a deleted panel or a broken template. Never point tests at the real `data/` directory.
 
+## Login
+`auth_enabled` defaults to **True**: tests build `Settings(..., auth_enabled=False, scrypt_n=16)`. e2e needs
+`FISHLABEL_E2E_PASSWORD` and a server started with `FISHLABEL_ADMIN_PASSWORD`. Never put real passwords in git or tests.
+
 ## Layout (details in ARCHITECTURE.md)
 - `app/domain` models + ports (interfaces) · `app/services` logic · `app/infrastructure` SQLite/ffmpeg/HTTP adapters ·
   `app/api/routes.py` thin HTTP · `app/container.py` the ONLY place concrete classes are wired.
@@ -41,4 +45,4 @@ not catch a deleted panel or a broken template. Never point tests at the real `d
 
 ## Known gaps / ideas
 Review queue for SAM boxes (approved/rejected state + reviewed-only export), ecology report (MaxN, time per species),
-using accept/reject verdicts to re-rank "find similar", registering videos that already live on the pod, multi-user.
+using accept/reject verdicts to re-rank "find similar", registering videos that already live on the pod.

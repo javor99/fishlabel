@@ -10,7 +10,7 @@ from app.main import create_app
 
 @pytest.fixture
 def client(tmp_path):
-    app = create_app(Settings(data_dir=tmp_path / "data", static_dir=tmp_path))
+    app = create_app(Settings(data_dir=tmp_path / "data", static_dir=tmp_path, auth_enabled=False, scrypt_n=16))
     with TestClient(app) as c:
         yield c
 
@@ -59,5 +59,5 @@ class FakeTracker(ObjectTracker):
 
 
 def make_client(tmp_path, tracker=None, max_seconds=1.0, describer=None):
-    return TestClient(create_app(Settings(data_dir=tmp_path / "d", static_dir=tmp_path, assist_max_seconds=max_seconds),
+    return TestClient(create_app(Settings(data_dir=tmp_path / "d", static_dir=tmp_path, assist_max_seconds=max_seconds, auth_enabled=False, scrypt_n=16),
                                  tracker=tracker, describer=describer))

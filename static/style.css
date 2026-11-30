@@ -302,3 +302,23 @@ aside{width:330px;overflow-y:auto;display:flex;flex-direction:column;gap:10px;pa
 .scact .hint{flex-basis:100%;color:var(--text)}
 .scact button{flex:1 1 44%;min-width:0;padding:7px 8px;font-size:12px}
 .scact button.ghost{flex:1 1 100%}
+
+/* ---- accounts: user chip, team dialog */
+.uchip{margin-left:10px}
+.uchip>button{display:flex;align-items:center;gap:8px;padding:4px 12px 4px 4px;border-radius:999px}
+.uchip .av{width:26px;height:26px;border-radius:50%;display:grid;place-items:center;font:700 13px var(--display);color:#03212b;background:linear-gradient(135deg,#19d3c0,#37b5ff)}
+.uchip .un{font-weight:600;font-size:13px;max-width:110px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.uchip .role{font-size:10px;text-transform:uppercase;letter-spacing:.06em;color:var(--aqua);border:1px solid var(--stroke2);border-radius:6px;padding:1px 5px}
+.uchip .pop{right:0;left:auto;min-width:230px}
+@media(max-width:700px){.uchip .un{display:none}}
+.dlg{width:min(640px,94vw);max-height:88vh;overflow:auto}
+.dlg input,.dlg select{padding:9px 12px;border-radius:10px;border:1px solid var(--stroke);background:rgba(4,16,28,.7);color:var(--text);font:inherit;width:100%;margin:6px 0}
+.dlg .row{display:flex;gap:8px;align-items:center;margin-top:10px;flex-wrap:wrap;justify-content:flex-end}
+.dlg .row input{flex:1;min-width:120px;margin:0}.dlg .row select{width:auto;margin:0}
+.dlg .err{color:var(--danger,#ff5d73);min-height:20px;margin:6px 0 0;font-size:13px}
+.dlg h4{margin:18px 0 4px;font-size:12px;text-transform:uppercase;letter-spacing:.08em;color:var(--dim)}
+table.team{width:100%;border-collapse:collapse}table.team td{padding:9px 4px;border-bottom:1px solid var(--stroke)}
+table.team small{display:block;color:var(--dim);font-size:12px}table.team tr.off b{opacity:.5}
+table.team .acts{text-align:right;white-space:nowrap}table.team .acts button{padding:4px 9px;font-size:12px;margin-left:4px}
+.danger{color:#ff7b8c}.dotlive{display:inline-block;width:8px;height:8px;border-radius:50%;background:#35e08a;box-shadow:0 0 8px #35e08a}
+.sess div{padding:3px 0;font-size:13px}

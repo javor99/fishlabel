@@ -4,13 +4,16 @@ from dataclasses import dataclass
 from .config import Settings
 from .infrastructure.ffmpeg import FfmpegVideoProcessor
 from .infrastructure.sqlite import (Database, SqliteAnnotationRepository, SqliteLabelRepository,
-                                    SqliteVideoRepository, SqliteActivityRepository, SqliteScanRepository)
+                                    SqliteVideoRepository, SqliteActivityRepository, SqliteScanRepository,
+                                    SqliteSessionRepository, SqliteUserRepository)
+from .infrastructure.security import ScryptHasher
 from .infrastructure.storage import FileSystemStorage
 from .infrastructure.openai_describer import NullDescriber, OpenAIObjectDescriber
 from .infrastructure.sam_remote import NullSearcher, NullTracker, RemoteSamTracker, RemoteSimilaritySearcher
 from .services.activity_service import ActivityLog
 from .services.annotation_service import AnnotationService, LabelService
 from .services.assist_service import AssistService
+from .services.auth_service import AuthService, LoginThrottle
 from .services.export_service import ExportService
 from .services.exporters import CocoExporter, CsvExporter, FramesExporter, YoloExporter
 from .services.similar_service import SimilarService
@@ -27,6 +30,7 @@ class Container:
     assist_service: AssistService
     activity: ActivityLog
     similar_service: SimilarService
+    auth_service: AuthService
 
 
 def build_container(settings: Settings, processor=None, tracker=None, describer=None, searcher=None) -> Container:
@@ -44,6 +48,8 @@ def build_container(settings: Settings, processor=None, tracker=None, describer=
     assist_service = AssistService(video_service, tracker, describer, processor, settings.assist_max_seconds, activity)
     searcher = searcher or (RemoteSimilaritySearcher(settings.sam_url, settings.sam_token) if settings.sam_url else NullSearcher())
     similar_service = SimilarService(video_service, annotation_service, assist_service, searcher, SqliteScanRepository(db), activity)
+    auth_service = AuthService(SqliteUserRepository(db), SqliteSessionRepository(db), ScryptHasher(settings.scrypt_n),
+                               LoginThrottle(settings.login_max_failures), settings.session_days, settings.min_password)
     return Container(settings, video_service, annotation_service, label_service,
                      ExportService(exporters, video_service, annotation_service, label_service, activity),
-                     assist_service, activity, similar_service)
+                     assist_service, activity, similar_service, auth_service)

@@ -1,12 +1,33 @@
 /** All HTTP knowledge lives here; the rest of the app talks to this class. */
 import { readNdjson } from "./annotator/NdjsonReader.js";
 
+/** Session expired or never started: the server answers 401 -> go to the login page (once). */
+let leaving = false;
+export function toLogin() { if (!leaving) { leaving = true; location.href = "/login"; } }
+const detail = async r => { const t = await r.text(); try { return JSON.parse(t).detail ?? t; } catch { return t || r.statusText; } };
+
 export class ApiClient {
+  me = null;                                           // {id, name, role} once signed in
   async #json(url, { method = "GET", body } = {}) {
     const r = await fetch(url, body === undefined ? { method } : { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-    if (!r.ok) throw new Error((await r.text()) || r.statusText);
+    if (r.status === 401) toLogin();
+    if (!r.ok) throw new Error(await detail(r));
     return r.json();
   }
+  /** Who am I? Sends the visitor to the login page when not signed in. */
+  async start() {
+    const s = await (await fetch("/api/session")).json();
+    if (!s.authenticated) { toLogin(); return false; }
+    this.me = s.user; return true;
+  }
+  get isAdmin() { return this.me?.role === "admin"; }
+  async logout() { await fetch("/api/logout", { method: "POST" }); toLogin(); }
+  changePassword(current, neu) { return this.#json("/api/session/password", { method: "POST", body: { current, new: neu } }); }
+  users() { return this.#json("/api/admin/users"); }
+  addUser(name, password, role) { return this.#json("/api/admin/users", { method: "POST", body: { name, password, role } }); }
+  patchUser(id, patch) { return this.#json(`/api/admin/users/${id}`, { method: "PATCH", body: patch }); }
+  deleteUser(id) { return this.#json(`/api/admin/users/${id}`, { method: "DELETE" }); }
+  adminOverview() { return this.#json("/api/admin/overview"); }
   listVideos() { return this.#json("/api/videos"); }
   getVideo(id) { return this.#json(`/api/videos/${id}`); }
   renameVideo(id, name) { return this.#json(`/api/videos/${id}`, { method: "PATCH", body: { name } }); }
@@ -31,7 +52,8 @@ export class ApiClient {
   /** Stream of boxes: first = clicked frame, then following frames. Throws on HTTP errors. */
   async *assistTrack(videoId, click, signal) {
     const r = await fetch(`/api/videos/${videoId}/assist/track`, { method: "POST", signal, headers: { "Content-Type": "application/json" }, body: JSON.stringify(click) });
-    if (!r.ok) { let m = r.statusText; try { m = (await r.json()).detail ?? m; } catch { /* not json */ } throw new Error(m); }
+    if (r.status === 401) toLogin();
+    if (!r.ok) throw new Error(await detail(r));
     yield* readNdjson(r);
   }
   videoUrl(id) { return `/media/${id}/video.mp4`; }
@@ -43,7 +65,7 @@ export class ApiClient {
       const x = new XMLHttpRequest();
       x.open("POST", `/api/videos?name=${encodeURIComponent(file.name)}`);
       x.upload.onprogress = e => e.lengthComputable && onProgress?.(e.loaded / e.total);
-      x.onload = () => x.status === 200 ? resolve(JSON.parse(x.responseText)) : reject(new Error(x.responseText));
+      x.onload = () => { if (x.status === 401) toLogin(); x.status === 200 ? resolve(JSON.parse(x.responseText)) : reject(new Error(x.responseText)); };
       x.onerror = () => reject(new Error("network error"));
       x.send(file);
     });
