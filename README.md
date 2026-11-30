@@ -73,6 +73,17 @@ scene found, octopus: 0 false positives but only 2 of 5 s recalled); SAM's text 
 fish on windfarm-01 (0-8% recall), so scenes of such animals are missed. The video must be on the worker
 (`<cache>/<video_id>.mp4`); FishLabel needs a video record with that id to show results.
 
+## Stopping and restarting the GPU pod
+
+Stopping a RunPod pod kills running processes and wipes the container disk, but keeps `/workspace`. Everything the worker
+needs therefore lives there: venv (`.venv-sam`), `sam3_repo`, model cache (`HF_HOME=/workspace/hf_cache`), uploaded video
+copies (`sam_cache`) and the tokens (`/workspace/.sam_env`, mode 600). After every pod start (ip/port change each time):
+
+    ./connect_pod.sh <ip> <ssh-port>     # starts the worker (~1 min), reopens the tunnel, starts FishLabel if needed
+
+FishLabel's own data (`data/`: videos, boxes, scans, history) is on this machine and is unaffected by the pod.
+A brand-new pod (not a restart): run `sam_worker/setup_gpu.sh` once. Tokens: worker token also in `~/.config/fishlabel/sam_worker_token`.
+
 ## Tests
 
     PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 .venv/bin/python -m pytest      # backend unit + API integration (needs ffmpeg)

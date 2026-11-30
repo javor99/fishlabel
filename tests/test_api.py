@@ -90,3 +90,19 @@ def test_renaming_a_species_updates_every_video_and_can_merge(client, sample_vid
     assert [l["name"] for l in m["labels"]] == ["Fish", "Spiny lobster"]
     assert {x["label"] for x in client.get(f"/api/videos/{a}/annotations").json()} == {"Spiny lobster"}
     assert client.post("/api/labels/rename", json={"old": "Fish", "new": "  "}).status_code == 422
+
+
+def test_sam_settings_come_from_env_then_the_saved_token_file(tmp_path, monkeypatch):
+    from app import config
+    for k in ("FISHLABEL_SAM_URL", "FISHLABEL_SAM_TOKEN"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setattr(config, "SAM_TOKEN_FILE", tmp_path / "missing")
+    s = config.Settings.from_env()
+    assert s.sam_url is None and s.sam_token is None                                   # nothing configured -> feature off
+    tok = tmp_path / "tok"; tok.write_text("abc123\n")
+    monkeypatch.setattr(config, "SAM_TOKEN_FILE", tok)
+    s = config.Settings.from_env()
+    assert (s.sam_url, s.sam_token) == ("http://localhost:9000", "abc123")             # saved token -> the usual tunnel URL
+    monkeypatch.setenv("FISHLABEL_SAM_URL", "http://gpu:9000"); monkeypatch.setenv("FISHLABEL_SAM_TOKEN", "env-wins")
+    s = config.Settings.from_env()
+    assert (s.sam_url, s.sam_token) == ("http://gpu:9000", "env-wins")                  # explicit env always wins

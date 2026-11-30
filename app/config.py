@@ -29,7 +29,7 @@ class Settings:
     def from_env(cls) -> "Settings":
         root = Path(__file__).resolve().parent.parent
         return cls(data_dir=Path(os.getenv("FISHLABEL_DATA", root / "data")), static_dir=root / "static",
-                   sam_url=os.getenv("FISHLABEL_SAM_URL") or None, sam_token=os.getenv("FISHLABEL_SAM_TOKEN") or None,
+                   sam_url=os.getenv("FISHLABEL_SAM_URL") or _default_sam_url(), sam_token=_sam_token(),
                    assist_max_seconds=float(os.getenv("FISHLABEL_ASSIST_SECONDS", "10")),
                    openai_api_key=_openai_key(), describe_model=os.getenv("FISHLABEL_DESCRIBE_MODEL", "gpt-6-astra"))
 
@@ -44,3 +44,23 @@ def _openai_key() -> str | None:
         return path.read_text().strip() or None
     except OSError:
         return None
+
+
+SAM_TOKEN_FILE = Path.home() / ".config" / "fishlabel" / "sam_worker_token"
+
+
+def _sam_token() -> str | None:
+    """Worker token: env var first, else the private file that connect_pod.sh uses (so a plain ./run.sh just works)."""
+    t = os.getenv("FISHLABEL_SAM_TOKEN")
+    if t:
+        return t.strip()
+    try:
+        return SAM_TOKEN_FILE.read_text().strip() or None
+    except OSError:
+        return None
+
+
+def _default_sam_url() -> str | None:
+    """If a worker token is saved, assume the usual SSH tunnel (localhost:9000). If the tunnel is down the app simply
+    reports 'SAM worker unreachable' and works normally without SAM."""
+    return "http://localhost:9000" if _sam_token() else None
