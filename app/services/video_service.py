@@ -17,6 +17,7 @@ class VideoService:
         self.videos, self.annotations, self.storage, self.processor = videos, annotations, storage, processor
         self.activity = activity                       # optional ActivityLog
         self.max_upload_bytes = max_upload_bytes
+        self._progress: dict[str, float] = {}           # live conversion percent per video (memory only)
 
     def _log(self, kind, video, detail=None, coalesce=False):
         if self.activity:
@@ -26,6 +27,7 @@ class VideoService:
         v = self.videos.get(video_id)
         if not v:
             raise NotFound(f"video {video_id} not found")
+        v.progress = round(self._progress.get(v.id, 0.0), 1)
         return v
 
     def for_user(self, v: Video, progress: dict | None = None) -> Video:
@@ -44,6 +46,7 @@ class VideoService:
         a = current_actor()
         progress = self.videos.get_progress(a.user_id) if a else None
         for v in self.videos.list():
+            v.progress = round(self._progress.get(v.id, 0.0), 1)
             self.for_user(v, progress)
             boxes = self.annotations.get(v.id)
             labels: dict = {}
@@ -100,11 +103,14 @@ class VideoService:
             if folder_src is None:
                 raise FileNotFoundError("uploaded file missing")
             meta = self.processor.process(folder_src, self.storage.video_file(video_id),
-                                          self.storage.thumbnail_file(video_id))
+                                          self.storage.thumbnail_file(video_id),
+                                          lambda p: self._progress.__setitem__(video_id, p))
             folder_src.unlink(missing_ok=True)
             video.mark_ready(meta, time.time())
         except Exception as e:  # noqa: BLE001 - reported to the user via status
             video.mark_failed(str(e))
+        self._progress.pop(video_id, None)
+        video.progress = 0.0
         self.videos.save(video)
 
     def rename(self, video_id: str, name: str) -> Video:

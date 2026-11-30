@@ -1,5 +1,6 @@
 import json
 import subprocess
+import tempfile
 from fractions import Fraction
 from pathlib import Path
 
@@ -36,12 +37,40 @@ class FfmpegVideoProcessor(VideoProcessor):
         return base + ["-an", "-vf", f"fps={fps:.5f},pad=ceil(iw/2)*2:ceil(ih/2)*2", "-c:v", "libx264",
                        "-preset", "veryfast", "-crf", "19", "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(out)]
 
-    def process(self, source: Path, video_out: Path, thumb_out: Path) -> VideoMeta:
+    def _duration(self, path: Path) -> float:
+        try:
+            p = self._run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "json", str(path)])
+            return float(json.loads(p.stdout)["format"]["duration"])
+        except (RuntimeError, KeyError, ValueError):
+            return 0.0
+
+    def _run_with_progress(self, cmd: list[str], duration: float, on_progress) -> None:
+        """Run ffmpeg and report how far through the source it is (ffmpeg's -progress stream gives the position)."""
+        cmd = cmd[:2] + ["-progress", "pipe:1", "-nostats"] + cmd[2:]
+        with tempfile.TemporaryFile() as err:
+            proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=err, text=True)
+            for line in proc.stdout:
+                if line.startswith("out_time_us=") and duration > 0 and on_progress:
+                    try:
+                        on_progress(min(100.0, int(line.split("=")[1]) / 1e6 / duration * 100))
+                    except ValueError:
+                        pass                                   # "N/A" before the first frame
+            proc.wait()
+            if proc.returncode != 0:
+                err.seek(0)
+                raise RuntimeError(err.read().decode(errors="replace")[-400:] or "ffmpeg failed")
+
+    def process(self, source: Path, video_out: Path, thumb_out: Path, on_progress=None) -> VideoMeta:
         info = self._probe(source, "codec_name,pix_fmt,width,height,r_frame_rate,avg_frame_rate")
-        self._run(self._build_command(source, video_out, info))
+        self._run_with_progress(self._build_command(source, video_out, info), self._duration(source),
+                                (lambda p: on_progress(p * 0.93)) if on_progress else None)      # leave room for the checks below
+        if on_progress:
+            on_progress(94)
         s = self._probe(video_out, "width,height,r_frame_rate,nb_read_frames", ("-count_frames",))
         meta = VideoMeta(fps=float(Fraction(s["r_frame_rate"])), width=int(s["width"]),
                          height=int(s["height"]), frames=int(s["nb_read_frames"]))
+        if on_progress:
+            on_progress(98)
         for ss in ("1", "0"):  # 1s in looks nicer; fall back to first frame for very short clips
             subprocess.run(["ffmpeg", "-y", "-ss", ss, "-i", str(video_out), "-frames:v", "1",
                             "-vf", "scale=480:-2", str(thumb_out)], capture_output=True)

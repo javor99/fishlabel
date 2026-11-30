@@ -100,6 +100,7 @@ class Video:
     last_frame: int = 0                # where the (current) user left off
     last_opened: Optional[float] = None
     created_by: Optional[str] = None   # user id of the uploader
+    progress: float = 0.0              # 0-100 while processing (in memory only, not stored)
 
     def mark_ready(self, meta: VideoMeta, now: float) -> None:
         self.status, self.error = VideoStatus.READY, None

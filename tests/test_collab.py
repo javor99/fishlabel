@@ -222,3 +222,21 @@ def test_five_people_saving_and_browsing_at_once(app, sample_video):
     assert errors == []
     for c, vid in zip(owners, vids):
         assert len(c.get(f"/api/videos/{vid}/annotations").json()) == 7                                # nobody's work was lost
+
+
+# ------------------------------------------------------------------ live processing percentage
+def test_processing_reports_a_rising_percentage(tmp_path, sample_video):
+    from app.infrastructure.ffmpeg import FfmpegVideoProcessor
+    seen = []
+    FfmpegVideoProcessor().process(sample_video, tmp_path / "v.mp4", tmp_path / "t.jpg", seen.append)
+    assert seen and seen == sorted(seen) and seen[-1] >= 98 and all(0 <= p <= 100 for p in seen)
+
+
+def test_api_exposes_progress_while_processing_and_clears_it(app, sample_video):
+    vs = app.state.container.video_service
+    a, _ = login(app, "anemo1")
+    vid = upload(a, sample_video)
+    assert a.get(f"/api/videos/{vid}").json()["progress"] == 0                                         # finished: nothing in flight
+    vs._progress[vid] = 42.46                                                                           # as a running conversion would
+    assert a.get(f"/api/videos/{vid}").json()["progress"] == 42.5
+    assert next(v for v in a.get("/api/videos").json() if v["id"] == vid)["progress"] == 42.5

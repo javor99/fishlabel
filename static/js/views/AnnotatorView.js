@@ -42,7 +42,7 @@ export class AnnotatorView {
     catch { root.innerHTML = `<div class="proc">Video not found. <a href="#/">Back to library</a></div>`; return; }
     if (this.dead) return;
     if (video.status !== "ready") {
-      root.innerHTML = `<div class="proc"><span class="spin"></span>${video.status === "error" ? "Processing failed: " + esc(video.error) : "Video is still processing…"}<br><br><a href="#/">← Library</a></div>`;
+      root.innerHTML = `<div class="proc"><span class="spin"></span>${video.status === "error" ? "Processing failed: " + esc(video.error) : `Video is still processing… <b>${Math.round(video.progress || 0)}%</b>`}<br><br><a href="#/">← Library</a></div>`;
       if (video.status !== "error") this.retry = setTimeout(() => this.mount(), 2000);
       return;
     }

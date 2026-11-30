@@ -63,7 +63,8 @@ class MediaStorage(ABC):
 class VideoProcessor(ABC):
     """Turns an arbitrary uploaded file into a browser-playable CFR video + thumbnail."""
     @abstractmethod
-    def process(self, source: Path, video_out: Path, thumb_out: Path) -> VideoMeta: ...
+    def process(self, source: Path, video_out: Path, thumb_out: Path, on_progress=None) -> VideoMeta:
+        """Convert the upload. `on_progress(percent 0-100)` is called as it goes."""
     @abstractmethod
     def make_proxy(self, video: Path, out: Path, max_side: int) -> None:
         """Small, lightweight copy (same frames, lower resolution) for shipping to a remote GPU."""
