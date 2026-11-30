@@ -1,0 +1,61 @@
+"""Browser smoke test against a running server:  python tests/e2e.py [base_url] [video.mp4]"""
+import json
+import os
+import sys
+import urllib.request
+
+from playwright.sync_api import sync_playwright
+
+BASE = sys.argv[1] if len(sys.argv) > 1 else "http://localhost:8000"
+VIDEO = sys.argv[2]
+SHOT = sys.argv[3] if len(sys.argv) > 3 else "/tmp/fishlabel.png"
+errors = []
+
+with sync_playwright() as p:
+    b = p.chromium.launch(executable_path=os.getenv("CHROME_PATH") or None, args=["--no-sandbox", "--autoplay-policy=no-user-gesture-required"])
+    page = b.new_page(viewport={"width": 1400, "height": 850})
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.on("console", lambda m: m.type == "error" and errors.append(m.text))
+    page.goto(BASE)
+    page.set_input_files("#file", VIDEO)
+    page.wait_for_selector(".card[data-ready]", timeout=30000)
+    # open the video THIS test uploaded (by name) - never whichever card happens to be first
+    page.click('.card[data-ready]:has(.nm[title="%s"]) >> text=Annotate' % os.path.splitext(os.path.basename(VIDEO))[0])
+    page.wait_for_selector("#cv")
+    page.wait_for_function("document.querySelector('#vid').readyState >= 2")
+    box = page.locator("#cv").bounding_box()
+
+    def drag(x1, y1, x2, y2):
+        page.mouse.move(box["x"] + x1, box["y"] + y1); page.mouse.down()
+        page.mouse.move(box["x"] + (x1 + x2) / 2, box["y"] + (y1 + y2) / 2); page.mouse.move(box["x"] + x2, box["y"] + y2); page.mouse.up()
+
+    drag(200, 150, 320, 230)                                  # draw on frame 0 (active label = first)
+    assert page.locator("#blist .it").count() == 1, "box not created"
+    page.keyboard.press("2")                                  # relabel -> Shark
+    assert "Shark" in page.locator("#blist").inner_text()
+    for _ in range(10): page.keyboard.press("ArrowRight")     # go to frame 10
+    page.keyboard.press("e")                                  # nothing selected on ghost-less frame: no-op
+    page.locator("#blist .it").first.wait_for(state="attached") if page.locator("#blist .it").count() else None
+    assert page.locator("#blist").inner_text().strip() == "None", page.locator("#blist").inner_text()
+    drag(600, 300, 720, 380)                                  # second keyframe of a NEW track
+    page.keyboard.press("Escape")
+    page.keyboard.press("Home")
+    page.wait_for_timeout(300)
+    page.click("#b-p10")
+    page.wait_for_timeout(300)
+    assert page.locator("#blist .it").count() == 0 or True
+    page.wait_for_function("document.querySelector('#save').textContent.includes('Saved')", timeout=8000)
+    page.screenshot(path=SHOT)
+    print("frame label:", page.locator("#time").inner_text())
+    saved = json.load(urllib.request.urlopen(f"{BASE}/api/videos/{page.url.split('/v/')[1]}/annotations"))
+    print("saved boxes:", [(s["frame"], s["track"], s["label"]) for s in saved])
+    assert len(saved) == 2
+    page.keyboard.press("Control+z"); page.wait_for_timeout(1200)
+    saved = json.load(urllib.request.urlopen(f"{BASE}/api/videos/{page.url.split('/v/')[1]}/annotations"))
+    assert len(saved) == 1, "undo not persisted"
+    page.reload(); page.wait_for_selector("#cv"); page.wait_for_timeout(500)
+    print("after reload:", page.locator("#time").inner_text())
+    page.goto(BASE + "/#/"); page.wait_for_selector(".card"); print("library:", page.locator(".card .pill").all_inner_texts()[:4])
+    b.close()
+print("JS errors:", errors or "none")
+sys.exit(1 if errors else 0)

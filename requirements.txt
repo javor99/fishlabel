@@ -6,3 +6,4 @@ httpx            # FastAPI's test client
 
 # development / tests
 pytest
+playwright       # optional: browser smoke test (tests/e2e.py)

@@ -2,8 +2,6 @@
 
 Web platform for marine biologists: upload underwater video, then draw and label fish boxes frame by frame.
 
-*This commit is the backend (REST API); the browser UI is added in the next one.*
-
     ./run.sh            # http://localhost:8000   (PORT=9000 ./run.sh to change)
 
 ## What is saved (and where)
@@ -27,11 +25,20 @@ app/                         Python / FastAPI backend (layered, dependency-inver
   infrastructure/            sqlite repos, filesystem storage, ffmpeg processor  (implement ports)
   api/routes.py              thin HTTP layer
   container.py               composition root - the only place concrete classes are wired
+static/js/                   ES-module front-end, no build step
+  domain/      AnnotationStore (aggregate), TrackIndex, Interpolator, UndoHistory, Selection, LabelCatalog
+  annotator/   Player, Viewport, StageRenderer, Timeline, tools.js (Draw/Move/Resize/Pan strategies),
+               InteractionController, Commands, KeyboardController (data-driven), AutoSaver, panels
+  ui/          Ocean (animated backdrop), Toasts, format helpers
+  views/       LibraryView, AnnotatorView (composition)      api.js = only HTTP code
 ```
 
 SOLID in practice: services get repositories/processors injected as abstractions (DIP); new export
-format = one new `Exporter` class + one line in `container.py` (OCP); each class has one reason to change (SRP).
+format = one new `Exporter` class + one line in `container.py` (OCP); new drag behaviour = new Tool
+class; each class has one reason to change (SRP).
 
 ## Tests
 
     PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 .venv/bin/python -m pytest      # backend unit + API integration (needs ffmpeg)
+    node --test tests/js                                             # front-end domain logic
+    CHROME_PATH=... .venv/bin/python tests/e2e.py URL video.mp4      # browser smoke test (Playwright)

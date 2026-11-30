@@ -1,0 +1,198 @@
+import { $, esc, fmtTime } from "../util.js";
+import { debounce, fmtSpan } from "../ui/format.js";
+import { Toasts } from "../ui/Toasts.js";
+import { AnnotationStore } from "../domain/AnnotationStore.js";
+import { LabelCatalog } from "../domain/LabelCatalog.js";
+import { Selection } from "../domain/Selection.js";
+import { Viewport } from "../annotator/Viewport.js";
+import { Player } from "../annotator/Player.js";
+import { StageRenderer } from "../annotator/StageRenderer.js";
+import { Timeline } from "../annotator/Timeline.js";
+import { InteractionController } from "../annotator/InteractionController.js";
+import { Commands } from "../annotator/Commands.js";
+import { KeyboardController } from "../annotator/KeyboardController.js";
+import { AutoSaver } from "../annotator/AutoSaver.js";
+import { Enhancer } from "../annotator/Enhancer.js";
+import { LabelPanel, SelectionPanel, BoxListPanel, LabelEditor } from "../annotator/panels.js";
+
+const SHORTCUTS = [
+  ["Space", "Play / pause"], ["← →", "Step one frame (Shift = 10)"], ["Home / End", "First / last frame"],
+  ["L", "Timeline: one lane per species"], ["Esc", "Deselect"], ["1–9", "Pick species (relabels selection)"],
+  ["D", "Copy box to next frame"], ["C", "Copy boxes from previous frame"], ["E", "Mark end of track"],
+  ["Tab", "Select next box"], ["Del", "Delete box (Shift = whole track)"], ["Ctrl Z", "Undo (Shift = redo)"],
+  ["Wheel", "Zoom · right-drag or Space-drag to pan"], ["0", "Reset zoom"], ["?", "This help"],
+];
+const EXPORTS = [["csv", "CSV", "spreadsheet"], ["coco", "COCO JSON", "training"], ["yolo", "YOLO labels", "training"], ["frames", "Frame images", "JPEGs"]];
+
+/** Composition of the annotator screen: builds the DOM, wires collaborators, runs the render loop. */
+export class AnnotatorView {
+  constructor(root, api, videoId, modal) { this.root = root; this.api = api; this.videoId = videoId; this.modal = modal; }
+
+  async mount() {
+    const { api, videoId, root } = this;
+    document.body.classList.add("in-ann");
+    root.innerHTML = `<div class="proc"><span class="spin"></span>Loading…</div>`;
+    let video, boxes, labelList;
+    try { [video, boxes, labelList] = await Promise.all([api.getVideo(videoId), api.getAnnotations(videoId), api.getLabels()]); }
+    catch { root.innerHTML = `<div class="proc">Video not found. <a href="#/">Back to library</a></div>`; return; }
+    if (this.dead) return;
+    if (video.status !== "ready") {
+      root.innerHTML = `<div class="proc"><span class="spin"></span>${video.status === "error" ? "Processing failed: " + esc(video.error) : "Video is still processing…"}<br><br><a href="#/">← Library</a></div>`;
+      if (video.status !== "error") this.retry = setTimeout(() => this.mount(), 2000);
+      return;
+    }
+    this.video = video;
+    this.#renderShell();
+    this.#wire(video, boxes, labelList);
+    this.#loop();
+    api.saveProgress(videoId, null).catch(() => {});       // marks "last opened"
+  }
+
+  unmount() {
+    this.dead = true; clearTimeout(this.retry); cancelAnimationFrame(this.raf);
+    if (this.player) this.persist?.flush(this.player.frame);
+    this.saver?.flush(); this.saver?.dispose(); this.keys?.dispose(); this.ro?.disconnect(); this.player?.pause();
+    document.removeEventListener("keydown", this.modalKey); document.removeEventListener("click", this.outside);
+  }
+
+  #wire(video, boxes, labelList) {
+    const vidEl = $("#vid"), cv = $("#cv"), tl = $("#tl");
+    const store = this.store = new AnnotationStore(boxes, { fps: video.fps, frameCount: video.frames });
+    const labels = this.labels = new LabelCatalog(labelList), selection = new Selection();
+    const viewport = new Viewport(video.width, video.height);
+    const player = this.player = new Player(vidEl, { fps: video.fps, frameCount: video.frames, startFrame: video.last_frame || 0 });
+    player.setSpeed(+$("#speed").value);
+    const enhancer = new Enhancer(vidEl);
+    const ctx = { store, viewport, selection, labels, player };
+    const interaction = new InteractionController(cv, ctx);
+    const commands = new Commands({ ...ctx });
+    this.stage = new StageRenderer({ canvas: cv, video: vidEl, interaction, ...ctx });
+    this.timeline = new Timeline(tl, { store, player, tip: $("#tltip"), labels });
+    this.saver = new AutoSaver({ api: this.api, videoId: video.id, store, onStatus: (t, bad) => this.#status(t, bad) });
+    this.keys = new KeyboardController({ commands, player, store, interaction, labels, onHelp: () => this.#help(), onLanes: () => this.toggleLanes?.(),
+      isBlocked: () => !this.modal.classList.contains("hidden") });
+    this.persist = debounce(f => this.api.saveProgress(video.id, f).catch(() => {}), 1200);
+
+    const editor = new LabelEditor(this.modal, { api: this.api, labels, store, player });
+    const panels = [
+      new LabelPanel($("#labs"), { ...ctx, commands, onEdit: () => editor.open() }),
+      new SelectionPanel($("#selsec"), { ...ctx, commands }),
+      new BoxListPanel($("#blist"), ctx),
+    ];
+    const chips = () => {
+      const tracks = store.index.tracks.size, auto = store.autoScreenTime(video.fps);
+      $("#c-boxes").textContent = `${fmtSpan(store.screenTime(video.fps))} labelled`; $("#c-tracks").textContent = `${tracks} track${tracks === 1 ? "" : "s"}`;
+      $("#c-auto").textContent = `✦ ${fmtSpan(auto)}`; $("#c-auto").classList.toggle("hidden", !auto);
+      const e = Object.entries(store.screenTimeByLabel(video.fps)), tot = e.reduce((a, [, n]) => a + n, 0) || 1;
+      $("#spec").innerHTML = e.map(([n, c]) => `<i title="${esc(n)} · ${fmtSpan(c)}" style="width:${100 * c / tot}%;background:${labels.colorOf(n)}"></i>`).join("");
+    };
+    const refresh = () => { panels.forEach(p => p.render()); $("#fin").value = player.frame; };
+    [selection, labels].forEach(m => m.on("change", () => { refresh(); chips(); }));
+    store.on("change", ({ live }) => { if (!live) { refresh(); } chips(); });
+    player.on("frame", f => { refresh(); this.persist(f); });
+    player.on("playstate", p => { $("#b-play").textContent = p ? "⏸" : "▶"; });
+    refresh(); chips();
+
+    // ----- toolbar
+    const on = (id, fn) => $(id).onclick = fn;
+    on("#b-first", () => player.seek(0)); on("#b-last", () => player.seek(video.frames - 1));
+    on("#b-m1", () => player.step(-1)); on("#b-p1", () => player.step(1));
+    on("#b-m10", () => player.step(-10)); on("#b-p10", () => player.step(10));
+    on("#b-play", () => player.toggle()); on("#b-fit", () => commands.resetView());
+    on("#b-enh", () => $("#enh").classList.toggle("hidden"));
+    on("#b-copyprev", () => commands.copyFromPrevious()); on("#b-bake", () => commands.fillInBetween());
+    on("#b-help", () => this.#help());
+    const lanesBtn = $("#b-lanes"), syncLanes = () => { lanesBtn.classList.toggle("primary", this.timeline.expanded); lanesBtn.textContent = this.timeline.expanded ? "☰ Hide lanes" : "☰ Species lanes"; };
+    this.toggleLanes = () => { this.timeline.toggle(); syncLanes(); }; lanesBtn.onclick = this.toggleLanes; syncLanes();
+    on("#title", async () => { const n = prompt("Rename video", video.name); if (n && n !== video.name) { await this.api.renameVideo(video.id, n); video.name = n; $("#title").textContent = n; Toasts.show("Renamed", { kind: "ok" }); } });
+    $("#speed").onchange = e => player.setSpeed(+e.target.value);
+    $("#fin").onchange = e => player.seek(+e.target.value);
+    const sliders = { "#eb": "b", "#ec": "c", "#es": "s" }, setSliders = v => Object.entries(sliders).forEach(([id, k]) => $(id).value = v[k]);
+    setSliders(enhancer.v);
+    Object.entries(sliders).forEach(([id, k]) => $(id).oninput = e => enhancer.set({ [k]: +e.target.value }));
+    on("#eauto", () => { enhancer.set(Enhancer.PRESET); setSliders(enhancer.v); });
+    on("#ereset", () => { enhancer.set(Enhancer.NEUTRAL); setSliders(enhancer.v); });
+    // export menu
+    const menu = $("#expmenu"); on("#b-export", e => { e.stopPropagation(); menu.classList.toggle("open"); });
+    this.outside = () => menu.classList.remove("open"); document.addEventListener("click", this.outside);
+    document.querySelectorAll("[data-exp]").forEach(b => b.onclick = async () => {
+      menu.classList.remove("open"); await this.saver.flush();
+      if (b.dataset.exp === "frames" && !confirm("Extract all annotated frames as JPEGs? This can take a while for many frames.")) return;
+      Toasts.show(`Preparing ${b.dataset.exp.toUpperCase()} export…`); location.href = this.api.exportUrl(video.id, b.dataset.exp);
+    });
+    this.modalKey = e => { if (e.key === "Escape" && !this.modal.classList.contains("hidden")) this.modal.classList.add("hidden"); };
+    document.addEventListener("keydown", this.modalKey);
+    this.modal.onclick = e => { if (e.target === this.modal) this.modal.classList.add("hidden"); };
+
+    this.ro = new ResizeObserver(() => this.#resize()); this.ro.observe($("#stage")); this.ro.observe(tl);
+    this.#resize();
+  }
+
+  #status(t, bad) {
+    const s = $("#save"); if (!s) return;
+    s.textContent = t; s.classList.toggle("bad", !!bad); s.classList.toggle("busy", /Saving|Unsaved/.test(t));
+  }
+  #help() {
+    this.modal.innerHTML = `<div class="box"><h3>Keyboard shortcuts</h3><div class="keys">${SHORTCUTS.map(([k, d]) => `<span>${k.split(" ").map(x => `<kbd>${esc(x)}</kbd>`).join(" ")}</span><span class="dim">${esc(d)}</span>`).join("")}</div>
+      <div class="btnrow" style="margin-top:18px"><button class="primary" id="hclose">Got it</button></div></div>`;
+    this.modal.classList.remove("hidden"); $("#hclose").onclick = () => this.modal.classList.add("hidden");
+  }
+  #resize() {
+    const st = $("#stage"), dpr = devicePixelRatio || 1;
+    this.stage.resize(st.clientWidth, st.clientHeight, dpr); this.timeline.resize(dpr);
+  }
+  #loop = () => {
+    if (this.dead) return;
+    this.raf = requestAnimationFrame(this.#loop);
+    this.stage.render(); this.timeline.render();
+    const t = $("#time"), txt = `frame ${this.player.frame} / ${this.video.frames - 1} · ${fmtTime(this.player.time)}`;
+    if (t.textContent !== txt) t.textContent = txt;
+    const z = $("#zl"), zoom = this.stage.vp.zoom, zt = zoom > 1.01 ? zoom.toFixed(1) + "×" : "";
+    if (z.textContent !== zt) { z.textContent = zt; z.classList.toggle("on", !!zt); }
+  };
+
+  #renderShell() {
+    const v = this.video;
+    this.root.innerHTML = `
+    <div class="ann">
+      <div class="top glass">
+        <a href="#/" class="btn back">← Library</a>
+        <h2 id="title" title="Click to rename" style="cursor:text">${esc(v.name)}</h2>
+        <span class="dim" style="font-size:12px">${v.width}×${v.height} · ${v.fps.toFixed(2)} fps</span>
+        <div class="mini"><span class="pill" id="c-boxes"></span><span class="pill" id="c-tracks"></span><span class="pill hidden" id="c-auto" style="color:var(--violet)" title="Auto-labelled — review these"></span></div>
+        <span class="spacer"></span><span id="save" class="status">Saved ✓</span>
+        <div class="menu" id="expmenu"><button id="b-export" class="primary">⇩ Export</button>
+          <div class="pop">${EXPORTS.map(([k, n, s]) => `<button data-exp="${k}">${n}<small>${s}</small></button>`).join("")}</div></div>
+        <button id="b-help" class="icon ghost" title="Keyboard shortcuts (?)">?</button>
+      </div>
+      <div class="main">
+        <div class="left">
+          <div class="stagebox"><div id="stage"><video id="vid" playsinline preload="auto" src="${this.api.videoUrl(v.id)}"></video><canvas id="cv"></canvas></div>
+            <div id="zl" class="hud"></div></div>
+          <div class="tlwrap"><div class="tlscroll"><canvas id="tl"></canvas></div><div id="tltip"></div></div>
+          <div class="enh glass hidden" id="enh">Brightness <input type="range" id="eb" min=".5" max="2.5" step=".05">
+            Contrast <input type="range" id="ec" min=".5" max="3" step=".05"> Saturation <input type="range" id="es" min="0" max="3" step=".05">
+            <button id="eauto">Auto-enhance</button><button id="ereset">Reset</button></div>
+          <div class="ctl glass">
+            <button id="b-first" title="First frame (Home)">⏮</button><button id="b-m10" title="−10 frames (Shift+←)">−10</button>
+            <button id="b-m1" title="Previous frame (←)">◀</button><button id="b-play" class="primary" title="Play/pause (Space)" style="min-width:52px">▶</button>
+            <button id="b-p1" title="Next frame (→)">▶</button><button id="b-p10" title="+10 frames (Shift+→)">+10</button><button id="b-last" title="Last frame (End)">⏭</button>
+            <select id="speed" title="Playback speed"><option>0.1</option><option>0.25</option><option selected>0.5</option><option>1</option><option>2</option></select><span class="dim">×</span>
+            <input type="number" id="fin" min="0" max="${v.frames - 1}" title="Jump to frame">
+            <span class="time" id="time"></span><span class="spacer"></span>
+            <button id="b-lanes" title="Timeline: one lane per species (L)">☰ Species lanes</button>
+            <button id="b-enh" title="Brighten murky water">🎛 Enhance</button><button id="b-fit" title="Reset zoom (0)">Fit</button>
+          </div>
+        </div>
+        <aside>
+          <section class="card2 glass"><h3>Species <button id="b-labels">Edit</button></h3><div id="labs"></div><div class="spec2" id="spec" style="margin-top:10px"></div></section>
+          <section class="card2 glass" id="selsec"></section>
+          <section class="card2 glass"><h3>In this frame</h3><div class="blist" id="blist"></div></section>
+          <section class="card2 glass"><h3>Tracking tools</h3>
+            <div class="btnrow"><button id="b-copyprev" title="C">Copy from previous</button><button id="b-bake">Fill in-between</button></div>
+            <div class="hint" style="margin-top:8px">Boxes of the same track are interpolated between keyframes (dashed). Drag a dashed box to correct it.</div></section>
+        </aside>
+      </div>
+    </div>`;
+  }
+}
