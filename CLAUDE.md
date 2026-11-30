@@ -37,8 +37,8 @@ not catch a deleted panel or a broken template. Never point tests at the real `d
   New export format = one `Exporter` class + one line in `container.py`.
 - **Screen time, not counts**: user-facing numbers are seconds on screen (`fmtSpan` in `static/js/ui/format.js`), never
   frame or box counts. Distinct frames / fps; two animals in one frame are one moment.
-- **Labels belong to the animal (track)**: relabel changes the whole track. Deleting/renaming a species cascades to every
-  video on the server (`/api/labels/delete|rename`).
+- **Labels belong to the animal (track)**: relabel changes the whole track. Species lists are per account; deleting/renaming a
+  species cascades only over the videos that account owns (`/api/labels/delete|rename`).
 - **Secrets never go in git**: OpenAI key `~/.config/fishlabel/openai_key`, worker token `~/.config/fishlabel/sam_worker_token`
   (also on the pod in `/workspace/.sam_env`). `data/`, `.venv/`, `sam_cache/` are git-ignored.
 - Don't wipe or rewrite a user's `data/` annotations to "clean up" after tests; check the History panel first.
