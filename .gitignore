@@ -1,0 +1,17 @@
+# data and caches (never commit videos, the database or model caches)
+data/
+sam_cache/
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+node_modules/
+# secrets and local config
+.env
+*.key
+*.pem
+*_token
+# editor / OS
+.vscode/
+.idea/
+.DS_Store
