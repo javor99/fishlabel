@@ -34,3 +34,17 @@ test("species not in the catalogue (orphans) still get a lane, after the known o
 test("no boxes -> no lanes", () => {
   assert.deepEqual(buildLanes(new AnnotationStore([], { fps: 10, frameCount: 50 }), ["Shark"], () => "#fff"), []);
 });
+
+// What: The track starts and ends in the same place whether species lanes are on or off, and the tooltip frame mapping agrees.
+// How: Builds a Timeline on a stub canvas 1000 px wide, reads the label-column width and the frame under the track's first pixel, last pixel and middle, with lanes off and then on. Both readings must be identical, the first pixel is frame 0 and the last is the final frame.
+import { Timeline, GUTTER } from "../../static/js/annotator/Timeline.js";
+test("the track's start and end never move when lanes are toggled", () => {
+  const cv = { getContext: () => ({}), addEventListener() {}, style: {}, clientWidth: 1000, getBoundingClientRect: () => ({ left: 0, top: 0, width: 1000 }), setPointerCapture() {} };
+  const store = new AnnotationStore([], { fps: 10, frameCount: 100 });
+  const tl = new Timeline(cv, { store, player: { frameCount: 100, fps: 10, pause() {}, seek() {} }, tip: null, labels: null });
+  const probe = () => [tl.gutter, tl.frameAt(GUTTER), tl.frameAt(1000), tl.frameAt(GUTTER + (1000 - GUTTER) / 2)];
+  tl.setExpanded(false); const collapsed = probe();
+  tl.setExpanded(true); const expanded = probe();
+  assert.deepEqual(collapsed, expanded);
+  assert.equal(expanded[0], GUTTER); assert.equal(expanded[1], 0); assert.equal(expanded[2], 99); assert.equal(expanded[3], 50);
+});

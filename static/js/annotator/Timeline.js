@@ -34,7 +34,8 @@ export class Timeline {
     labels?.on("change", () => { this.dirty = true; });
     this.#applyHeight();
   }
-  get gutter() { return this.expanded ? GUTTER : 0; }
+  /** The track always starts after the same label column, in every mode, so the start and end of the video never move. */
+  get gutter() { return GUTTER; }
   get lanes() { return this.#lanes; }
   /** Extra lane for search results: { label, color, spans: [[startFrame, endFrame, verdict]] } or null. */
   setOverlay(o) { this.overlay = o; this.dirty = true; if (this.expanded) this.#applyHeight(); }
@@ -99,29 +100,33 @@ export class Timeline {
     }
   }
 
-  #drawCombined(W, H, N, d) {
+  /** The label column: the same in every mode. Names what the strip shows; nothing is ever written on the track itself. */
+  #drawGutter(G, H, d, title, seconds) {
     const g = this.g;
+    g.save(); g.beginPath(); g.rect(0, 0, G - 6 * d, H); g.clip();
+    g.textBaseline = "middle"; g.font = `600 ${11 * d}px Inter, system-ui, sans-serif`;
+    g.fillStyle = "#dbe9f1"; g.fillText(title, 14 * d, seconds == null ? H / 2 : H / 2 - 7 * d);
+    if (seconds != null) { g.fillStyle = "#6f93a8"; g.fillText(fmtSpan(seconds), 14 * d, H / 2 + 8 * d); }
+    g.restore();
+    g.fillStyle = "rgba(120,200,230,.18)"; g.fillRect(G - d, 0, d, H);                        // divider between labels and track
+  }
+
+  #drawCombined(W, H, N, d) {
+    const g = this.g, G = GUTTER * d, span = W - G;
     g.fillStyle = "#2ec4b633";
     for (const kfs of this.store.index.tracks.values())
       for (const [a, b] of this.store.interpolator.spans(kfs))
-        if (b.frame - a.frame > 1) g.fillRect(a.frame / N * W, H * .25, Math.max(1, (b.frame - a.frame) / N * W), H * .5);
+        if (b.frame - a.frame > 1) g.fillRect(G + a.frame / N * span, H * .25, Math.max(1, (b.frame - a.frame) / N * span), H * .5);
     const dens = new Float32Array(Math.ceil(W) + 1);
-    for (const [f, bs] of this.store.index.byFrame) dens[Math.floor(f / N * W)] += bs.length;
+    for (const [f, bs] of this.store.index.byFrame) dens[Math.floor(G + f / N * span)] += bs.length;
     dens.forEach((n, x) => { if (n) { g.fillStyle = `hsl(172 70% ${35 + Math.min(35, n * 6)}%)`; g.fillRect(x, H * .15, Math.max(1, d), H * .7); } });
-    if (this.overlay) this.#drawOverlayBars(H - 8 * d, 6 * d, W, N, 0, d);        // thin strip along the bottom
+    if (this.overlay) this.#drawOverlayBars(H - 8 * d, 6 * d, W, N, G, d);        // thin strip along the bottom
+    this.#drawGutter(G, H, d, "All species", this.store.screenTime(this.player.fps));
   }
 
   #drawLanes(W, H, N, d) {
     const g = this.g, G = GUTTER * d, lh = LANE_H * d, span = W - G;
-    if (!this.#lanes.length && !this.overlay) {                                      // nothing labelled yet
-      // The message lives inside the label gutter and the playhead only ever moves to its right, so they can never overlap.
-      g.strokeStyle = "rgba(120,200,230,.16)"; g.lineWidth = d; g.setLineDash([4 * d, 5 * d]);
-      g.beginPath(); g.moveTo(G + 8 * d, H / 2); g.lineTo(W - 8 * d, H / 2); g.stroke(); g.setLineDash([]);   // an empty track
-      g.fillStyle = "#8aa5b6"; g.font = `${11 * d}px Inter, system-ui, sans-serif`; g.textBaseline = "middle";
-      g.save(); g.beginPath(); g.rect(0, 0, G - 8 * d, H); g.clip(); g.fillText("No boxes yet", 14 * d, H / 2); g.restore();
-      g.fillStyle = "rgba(120,200,230,.18)"; g.fillRect(G - d, 0, d, H);                      // gutter divider
-      return;
-    }
+    if (!this.#lanes.length && !this.overlay) { this.#drawGutter(G, H, d, "All species", null); return; }   // nothing labelled yet: an empty track, no text on it
     g.font = `600 ${11 * d}px Inter, system-ui, sans-serif`; g.textBaseline = "middle";
     this.#lanes.forEach((l, i) => {
       const y = 4 * d + i * lh;
