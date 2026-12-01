@@ -113,7 +113,15 @@ export class Timeline {
 
   #drawLanes(W, H, N, d) {
     const g = this.g, G = GUTTER * d, lh = LANE_H * d, span = W - G;
-    if (!this.#lanes.length && !this.overlay) { g.fillStyle = "#8aa5b6"; g.font = `${12 * d}px Inter, system-ui, sans-serif`; g.textBaseline = "middle"; g.fillText("No boxes yet — draw or click something", 14 * d, H / 2); return; }
+    if (!this.#lanes.length && !this.overlay) {                                      // nothing labelled yet
+      // The message lives inside the label gutter and the playhead only ever moves to its right, so they can never overlap.
+      g.strokeStyle = "rgba(120,200,230,.16)"; g.lineWidth = d; g.setLineDash([4 * d, 5 * d]);
+      g.beginPath(); g.moveTo(G + 8 * d, H / 2); g.lineTo(W - 8 * d, H / 2); g.stroke(); g.setLineDash([]);   // an empty track
+      g.fillStyle = "#8aa5b6"; g.font = `${11 * d}px Inter, system-ui, sans-serif`; g.textBaseline = "middle";
+      g.save(); g.beginPath(); g.rect(0, 0, G - 8 * d, H); g.clip(); g.fillText("No boxes yet", 14 * d, H / 2); g.restore();
+      g.fillStyle = "rgba(120,200,230,.18)"; g.fillRect(G - d, 0, d, H);                      // gutter divider
+      return;
+    }
     g.font = `600 ${11 * d}px Inter, system-ui, sans-serif`; g.textBaseline = "middle";
     this.#lanes.forEach((l, i) => {
       const y = 4 * d + i * lh;
