@@ -199,7 +199,7 @@ export class AnnotatorView {
     on("#b-play", () => player.toggle()); on("#b-fit", () => commands.resetView());
     on("#b-enh", () => $("#enh").classList.toggle("hidden"));
     on("#b-help", () => this.#help());
-    const lanesBtn = $("#b-lanes"), syncLanes = () => { lanesBtn.classList.toggle("primary", this.timeline.expanded); lanesBtn.textContent = this.timeline.expanded ? "☰ Hide lanes" : "☰ Species lanes"; };
+    const lanesBtn = $("#b-lanes"), syncLanes = () => { lanesBtn.classList.toggle("primary", this.timeline.expanded); lanesBtn.textContent = "☰ Lanes"; lanesBtn.setAttribute("aria-pressed", this.timeline.expanded); };   // constant width; the highlight shows on/off
     this.toggleLanes = () => { this.timeline.toggle(); syncLanes(); }; lanesBtn.onclick = this.toggleLanes; syncLanes();
     on("#title", async () => { const n = await Dialog.prompt({ title: "Rename video", label: "Name", value: video.name, confirmLabel: "Rename" }); if (n && n !== video.name) { await this.api.renameVideo(video.id, n); video.name = n; $("#title").textContent = n; Toasts.show("Renamed", { kind: "ok" }); } });
     $("#speed").onchange = e => player.setSpeed(+e.target.value);
@@ -242,7 +242,7 @@ export class AnnotatorView {
     if (this.dead) return;
     this.raf = requestAnimationFrame(this.#loop);
     this.stage.render(); this.timeline.render();
-    const t = $("#time"), txt = `frame ${this.player.frame} / ${this.video.frames - 1} · ${fmtTime(this.player.time)}`;
+    const t = $("#time"), txt = `frame ${String(this.player.frame).padStart(String(this.video.frames - 1).length, "\u2007")} / ${this.video.frames - 1} · ${fmtTime(this.player.time)}`;   // fixed width: the bar never changes size as digits change
     if (t.textContent !== txt) t.textContent = txt;
     const z = $("#zl"), zoom = this.stage.vp.zoom, zt = zoom > 1.01 ? zoom.toFixed(1) + "×" : "";
     if (z.textContent !== zt) { z.textContent = zt; z.classList.toggle("on", !!zt); }
@@ -278,7 +278,7 @@ export class AnnotatorView {
             <select id="speed" title="Playback speed"><option>0.1</option><option>0.25</option><option selected>0.5</option><option>1</option><option>2</option></select><span class="dim">×</span>
             <input type="number" id="fin" min="0" max="${v.frames - 1}" title="Jump to frame">
             <span class="time" id="time"></span><span class="spacer"></span>
-            <button id="b-lanes" title="Timeline: one lane per species (L)">☰ Species lanes</button>
+            <button id="b-lanes" title="Timeline: one lane per species (L)">☰ Lanes</button>
             <button id="b-enh" title="Brighten murky water">🎛 Enhance</button><button id="b-fit" title="Reset zoom (0)">Fit</button>
           </div>
         </div>

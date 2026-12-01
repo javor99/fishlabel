@@ -48,3 +48,29 @@ test("the track's start and end never move when lanes are toggled", () => {
   assert.deepEqual(collapsed, expanded);
   assert.equal(expanded[0], GUTTER); assert.equal(expanded[1], 0); assert.equal(expanded[2], 99); assert.equal(expanded[3], 50);
 });
+
+// What: nearestFrame picks the closest labelled frame, only within the tolerance.
+// How: Frames 10, 50, 51 and 200. Targets 12 (tolerance 3) gives 10; 30 gives null; 50.4 gives 50; 120 with tolerance 100 gives the nearer of 51 and 200; an empty list gives null.
+import { nearestFrame, SNAP_PX } from "../../static/js/annotator/Timeline.js";
+test("nearestFrame snaps to the closest labelled frame within the tolerance", () => {
+  const f = [10, 50, 51, 200];
+  assert.equal(nearestFrame(f, 12, 3), 10); assert.equal(nearestFrame(f, 30, 3), null); assert.equal(nearestFrame(f, 50.4, 3), 50);
+  assert.equal(nearestFrame(f, 120, 100), 51); assert.equal(nearestFrame(f, 0, 5), null); assert.equal(nearestFrame([], 5, 99), null);
+  assert.equal(nearestFrame(f, 10, 0), 10);                                                         // exactly on it
+});
+
+// What: Clicking the timeline on or near a labelled frame goes to exactly that frame; elsewhere it goes to the exact frame clicked.
+// How: Stub canvas 1000 px wide (124 px label column), 1000-frame video, boxes on frames 100 and 500 only. A click on pixel 124+100*0.876 and one 6 px beside it both give frame 100; a click 40 px away gives the frame under the pointer; the same holds with lanes on, where only the lane under the pointer counts.
+test("a click on or near a labelled frame jumps to that exact frame", () => {
+  const cv = { getContext: () => ({}), addEventListener() {}, style: {}, clientWidth: 1000, getBoundingClientRect: () => ({ left: 0, top: 0, width: 1000 }), setPointerCapture() {} };
+  const store = new AnnotationStore([{ id: 1, frame: 100, track: 1, label: "Shark", ...R(0) }, { id: 2, frame: 500, track: 1, label: "Shark", ...R(0) }], { fps: 10, frameCount: 1000 });
+  const tl = new Timeline(cv, { store, player: { frameCount: 1000, fps: 10, pause() {}, seek() {} }, tip: null, labels: null });
+  const px = f => GUTTER + f / 1000 * (1000 - GUTTER);
+  assert.deepEqual(tl.snap(px(100) + 0.5), { frame: 100, onLabel: true });                          // on it
+  assert.equal(tl.snap(px(100) + 6).frame, 100);                                                    // super close (6 px away)
+  assert.equal(tl.snap(px(500) - 6).frame, 500);
+  const far = tl.snap(px(300)); assert.equal(far.onLabel, false); assert.equal(far.frame, tl.frameAt(px(300)));   // nothing near: the exact frame clicked
+  assert.ok(SNAP_PX >= 6);
+  tl.setExpanded(true);                                                                             // lanes on (none drawn yet)
+  assert.equal(tl.snap(px(100) + 6, 0).frame, 100);                                                 // before any lane exists it falls back to all frames
+});

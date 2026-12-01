@@ -2,6 +2,17 @@ import { fmtTime, storage } from "../util.js";
 import { fmtSpan } from "../ui/format.js";
 
 export const LANE_H = 22, GUTTER = 124, COLLAPSED_H = 46;
+export const SNAP_PX = 10;            // a click within this many pixels of a labelled frame jumps to that exact frame
+
+/** Pure: the frame in `sorted` (ascending) closest to `target`, or null if none is within `tolerance` frames. */
+export function nearestFrame(sorted, target, tolerance) {
+  if (!sorted.length) return null;
+  let lo = 0, hi = sorted.length - 1;
+  while (lo < hi) { const mid = (lo + hi) >> 1; if (sorted[mid] < target) lo = mid + 1; else hi = mid; }
+  let best = sorted[lo];
+  if (lo > 0 && Math.abs(sorted[lo - 1] - target) <= Math.abs(best - target)) best = sorted[lo - 1];
+  return Math.abs(best - target) <= tolerance ? best : null;
+}
 
 /** Pure: one lane per species that has boxes, in species-list order. Easy to test without a canvas. */
 export function buildLanes(store, labelOrder, colorOf, fps = 25) {
@@ -24,10 +35,13 @@ export class Timeline {
     this.cv = canvas; this.g = canvas.getContext("2d", { willReadFrequently: true });
     this.store = store; this.player = player; this.labels = labels; this.tip = tip;
     this.expanded = !!storage.get("fl_lanes", false);
-    let scrub = false;
-    const seek = e => player.seek(this.frameAt(e.clientX));
-    canvas.addEventListener("pointerdown", e => { scrub = true; canvas.setPointerCapture(e.pointerId); player.pause(); seek(e); });
-    canvas.addEventListener("pointermove", e => { if (scrub) seek(e); this.#hover(e); });
+    let scrub = false, downX = 0, dragged = false;
+    // Press: jump to the labelled frame under/near the pointer (exact frame, no hunting). Dragging past a few pixels scrubs freely.
+    canvas.addEventListener("pointerdown", e => { scrub = true; dragged = false; downX = e.clientX; canvas.setPointerCapture(e.pointerId); player.pause(); player.seek(this.snap(e.clientX, e.clientY).frame); });
+    canvas.addEventListener("pointermove", e => {
+      if (scrub && (dragged || Math.abs(e.clientX - downX) > 4)) { dragged = true; player.seek(this.frameAt(e.clientX)); }
+      this.#hover(e);
+    });
     canvas.addEventListener("pointerup", () => scrub = false);
     canvas.addEventListener("pointerleave", () => { if (tip) tip.style.opacity = 0; });
     store.on("change", () => { this.dirty = true; });
@@ -42,6 +56,25 @@ export class Timeline {
   get #laneCount() { return this.#lanes.length + (this.overlay ? 1 : 0); }
   toggle() { this.setExpanded(!this.expanded); }
   setExpanded(on) { this.expanded = on; storage.set("fl_lanes", on); this.dirty = true; this.#applyHeight(); }
+
+  #sortedFrames = null; #sortedVersion = -1;
+  /** Ascending frames that carry a box (cached until the boxes change). */
+  #labelledFrames() {
+    if (this.#sortedVersion !== this.store.version || !this.#sortedFrames) {
+      this.#sortedFrames = [...this.store.index.byFrame.keys()].sort((a, b) => a - b); this.#sortedVersion = this.store.version;
+    }
+    return this.#sortedFrames;
+  }
+  /** The frame to jump to for a pointer position: the nearest labelled frame within SNAP_PX pixels, else the exact frame under
+   *  the pointer. With species lanes open, only the lane under the pointer counts. */
+  snap(clientX, clientY = 0) {
+    const raw = this.frameAt(clientX), r = this.cv.getBoundingClientRect(), N = this.player.frameCount;
+    const tolerance = SNAP_PX * N / Math.max(1, r.width - this.gutter);
+    let frames = null;
+    if (this.expanded) { const lane = this.#lanes[Math.floor((clientY - r.top) / LANE_H)]; if (lane) frames = [...lane.frames].sort((a, b) => a - b); }
+    const hit = nearestFrame(frames ?? this.#labelledFrames(), raw, tolerance);
+    return { frame: hit ?? raw, onLabel: hit !== null };
+  }
 
   frameAt(clientX) {
     const r = this.cv.getBoundingClientRect(), g = this.gutter, N = this.player.frameCount;
@@ -58,8 +91,8 @@ export class Timeline {
 
   #hover(e) {
     const tip = this.tip; if (!tip) return;
-    const r = this.cv.getBoundingClientRect(), f = this.frameAt(e.clientX);
-    let text = `frame ${f} · ${(f / this.player.fps).toFixed(2)}s`;
+    const r = this.cv.getBoundingClientRect(), sn = this.snap(e.clientX, e.clientY), f = sn.frame;
+    let text = `frame ${f} · ${(f / this.player.fps).toFixed(2)}s${sn.onLabel ? " · labelled — click to jump here" : ""}`;
     if (this.expanded) {
       const idx = Math.floor((e.clientY - r.top) / LANE_H);
       if (this.overlay && idx === this.#lanes.length) {
