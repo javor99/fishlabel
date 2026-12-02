@@ -87,12 +87,12 @@ def test_feedback_listing_and_delete(tmp_path, sample_video):
     with make(tmp_path, FakeSearcher([cand(1.0, .9)])) as c:
         vid = seed(c, sample_video)
         sid = c.post(f"/api/videos/{vid}/similar", json={"track": 7, "interval_s": .5}).json()["id"]
-        scene = wait_done(c, sid)["scenes"][0]
+        scene = wait_done(c, sid)["proposals"][0]
         assert scene["verdict"] is None
         c.post(f"/api/similar/{sid}/feedback", json={"start": scene["start"], "verdict": "accept"})
-        assert c.get(f"/api/similar/{sid}").json()["scenes"][0]["verdict"] == "accept"
+        assert c.get(f"/api/similar/{sid}").json()["proposals"][0]["verdict"] == "accept"
         c.post(f"/api/similar/{sid}/feedback", json={"start": scene["start"], "verdict": None})
-        assert c.get(f"/api/similar/{sid}").json()["scenes"][0]["verdict"] is None
+        assert c.get(f"/api/similar/{sid}").json()["proposals"][0]["verdict"] is None
         assert c.post(f"/api/similar/{sid}/feedback", json={"start": 1, "verdict": "maybe"}).status_code == 422
         [row] = c.get(f"/api/videos/{vid}/similar").json()
         assert (row["label"], row["state"], row["scenes"], row["screen_time_s"]) == ("Lobster", "done", 1, 0.5)
@@ -180,3 +180,16 @@ def test_scenes_carry_a_box_for_every_matching_moment_and_strictness_presets_say
         assert (p["strict"]["scenes"], p["balanced"]["scenes"], p["loose"]["scenes"]) == (1, 1, 1)     # one merged scene at every strictness here
         tight = c.get(f"/api/similar/{r['scan']['id']}?threshold={p['strict']['threshold']}").json()
         assert tight["scenes"][0]["moments"] == scene["moments"][:1] or len(tight["scenes"][0]["moments"]) < 3        # stricter: fewer moments
+
+
+def test_proposals_are_single_objects_in_video_order_each_with_its_own_verdict(tmp_path, sample_video):
+    """Find-similar proposes OBJECTS (time + box), not tracks or stretches: accepting one does not decide another.
+    How: Three matching moments in one stretch (1 s, 1.5 s, 2 s) become three proposals in time order; accepting the 1.5 s one leaves the others undecided.
+    """
+    with make(tmp_path, FakeSearcher([cand(1.0, .9), cand(1.5, .8), cand(2.0, .85)])) as c:
+        vid = seed(c, sample_video)
+        sid = c.post(f"/api/videos/{vid}/similar", json={"track": 7, "interval_s": .5}).json()["id"]
+        d = wait_done(c, sid)
+        assert [p["t"] for p in d["proposals"]] == [1.0, 1.5, 2.0]
+        c.post(f"/api/similar/{sid}/feedback", json={"start": 1.5, "verdict": "accept"})
+        assert [p["verdict"] for p in c.get(f"/api/similar/{sid}").json()["proposals"]] == [None, "accept", None]

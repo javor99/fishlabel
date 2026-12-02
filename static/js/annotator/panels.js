@@ -67,19 +67,18 @@ export class BoxListPanel {
  *  2. decide: Add box / Add & track / Not it -> it moves on to the next suggestion. */
 export class SimilarPanel {
   #shell = null;
-  constructor(el, { similar, onSelect, onAdd, onTrack, onReject }) {
-    Object.assign(this, { el, similar, onSelect, onAdd, onTrack, onReject });
+  constructor(el, { similar, onSelect, onAdd, onReject }) {
+    Object.assign(this, { el, similar, onSelect, onAdd, onReject });
     similar.on("change", () => this.render());
     el.onclick = e => {
       const btn = e.target.closest("button[data-a]"), card = e.target.closest(".scene");
-      const scene = card && this.similar.scan?.scenes.find(s => String(s.start) === card.dataset.start);
+      const scene = card && this.similar.items.find(s => String(s.start) === card.dataset.start);
       if (btn) {
         const a = btn.dataset.a, sel = this.similar.selected;
         if (a === "clear" || a === "stop") this.similar.cancel();
         else if (a === "strict" || a === "balanced" || a === "loose") this.similar.setPreset(a);
         else if (a === "next") { const n = this.similar.advance(); if (n) this.onSelect(n); }
         else if (sel && a === "add") this.onAdd(sel);
-        else if (sel && a === "track") this.onTrack(sel);
         else if (sel && a === "reject") this.onReject(sel);
         return;
       }
@@ -115,26 +114,26 @@ export class SimilarPanel {
     }
     if (sc.state !== "done") return;
     const list = $("#sim-list", el); if (!list) return;
-    const n = d.scenes.length, left = d.scenes.filter(s => !s.verdict).length;
+    const all = d.proposals, n = all.length, left = all.filter(p => !p.verdict).length, added = all.filter(p => p.verdict === "accept").length;
     $("#sim-sum", el).innerHTML = n
-      ? `Found <b>${n} possible match${n === 1 ? "" : "es"}</b> (${fmtSpan(d.screen_time_s)} on screen). <b>Click one</b> to jump to it: the suggested box is drawn on the video in <span class="gold">gold</span>. ${left ? `${left} still to decide.` : "All decided."}`
+      ? (left ? `<b>${n} proposed ${n === 1 ? "object" : "objects"}</b> like “${esc(sc.label)}”. Go through them one by one: <b>click one</b> to jump to it, the suggested box is drawn in <span class="gold">gold</span>. <b>${left} left</b>${added ? `, ${added} added` : ""}.`
+        : `<b>All ${n} checked.</b> ${added} added as “${esc(sc.label)}”. You can clear this search.`)
       : d.reference_screen_time_s > 0 ? `Nothing else like this: the only match is the track you started from (${fmtSpan(d.reference_screen_time_s)}).` : "No other matches found.";
     const pr = d.presets, cur = this.similar.preset;
     $("#sim-strict", el).innerHTML = pr ? `<div class="strict"><span>How strict?</span><div class="seg">${["strict", "balanced", "loose"].map(k =>
       `<button data-a="${k}" class="${cur === k ? "on" : ""}" title="${{ strict: "Only close lookalikes", balanced: "Recommended", loose: "Also weaker guesses (more wrong ones)" }[k]}">${{ strict: "Strict", balanced: "Balanced", loose: "Loose" }[k]} <i>${pr[k].scenes}</i></button>`).join("")}</div></div>
       <div class="hint tiny">Strict shows only close lookalikes. Loose adds weaker guesses (more wrong ones).${d.auto_threshold || d.thresholds?.low_confidence ? " This animal doesn't stand out much from the background, so check every result." : ""}</div>` : "";
     const sel = this.similar.selected;
-    list.innerHTML = d.scenes.map((s, i) => {
+    list.innerHTML = d.proposals.map((s, i) => {
       const st = matchStrength(s.score, pr), on = sel && sel.start === s.start;
       const verdict = s.verdict === "accept" ? `<span class="vd ok">✓ Added</span>` : s.verdict === "reject" ? `<span class="vd no">✕ Not it</span>` : "";
       return `<div class="scene ${on ? "sel" : ""} ${s.verdict === "reject" ? "rej" : ""}" data-start="${s.start}" title="Click to jump here and see the suggested box">
         ${s.best.thumb ? `<img alt="" src="data:image/jpeg;base64,${s.best.thumb}">` : `<div class="noimg"></div>`}
-        <div class="sc-main"><b>Possible match ${i + 1}</b><span>${fmtClock(s.start)} – ${fmtClock(s.end)} · ${fmtSpan(s.duration)}</span><span class="tone ${st.tone}">${st.text}</span></div>${verdict}</div>
-        ${on && s.verdict ? `<div class="scact"><div class="hint">${s.verdict === "accept" ? "✓ Added — this whole stretch is labelled (Ctrl+Z undoes it)." : "✕ Marked “not it”."}</div>
+        <div class="sc-main"><b>Proposal ${i + 1}</b><span>at ${fmtClock(s.t)}</span><span class="tone ${st.tone}">${st.text}</span></div>${verdict}</div>
+        ${on && s.verdict ? `<div class="scact"><div class="hint">${s.verdict === "accept" ? "✓ Added (Ctrl+Z undoes it)." : "✕ Marked “not it”."}</div>
           ${s.verdict === "accept" ? "" : `<button data-a="add" class="ghost">Add it after all</button>`}<button data-a="next" class="ghost">Next →</button></div>` : ""}
         ${on && !s.verdict ? `<div class="scact"><div class="hint">The gold box on the video is the suggested “${esc(sc.label)}”. Is it right?</div>
-          <button data-a="add" class="primary" title="Label this whole stretch of video">✓ Add this match</button>
-          <button data-a="track" title="Add it and let SAM follow it for up to 10 s">✦ Add &amp; track</button>
+          <button data-a="add" class="primary" title="Add this box as a real label">✓ Yes, add it</button>
           <button data-a="reject" title="Not the same animal">✕ Not it</button>
           <button data-a="next" class="ghost">Skip →</button></div>` : ""}`;
     }).join("");

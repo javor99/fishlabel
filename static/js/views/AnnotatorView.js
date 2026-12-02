@@ -19,7 +19,6 @@ import { SamAssist } from "../annotator/SamAssist.js";
 import { Enhancer } from "../annotator/Enhancer.js";
 import { LabelPanel, SelectionPanel, BoxListPanel, LabelEditor, SimilarPanel } from "../annotator/panels.js";
 import { SimilarSearch } from "../annotator/SimilarSearch.js";
-import { nearestMoment, sceneJumpFrame } from "../annotator/similarHelpers.js";
 
 const SHORTCUTS = [
   ["Space", "Play / pause"], ["← →", "Step one frame (Shift = 10)"], ["Home / End", "First / last frame"],
@@ -115,22 +114,16 @@ export class AnnotatorView {
       new LabelPanel($("#labs"), { ...ctx, commands, onEdit: () => editor.open() }),
       new SelectionPanel($("#selsec"), { ...ctx, commands, similar, canSearch: () => assist.available, duration: video.duration }),
       this.simPanel = new SimilarPanel($("#simcard"), { similar,
-        onSelect: s => { player.pause(); player.seek(sceneJumpFrame(s, video.fps)); selection.clear(); },       // jump; the gold suggested box appears on the video
-        onAdd: s => {                                                                   // keep the WHOLE match as a real label: every sighting, interpolated in between
-          const label = similar.scan.scan.label, fps = video.fps;
-          const track = store.createTrack(s.moments.map(m => ({ frame: Math.round(m.t * fps), x: m.box[0], y: m.box[1], w: m.box[2], h: m.box[3] })), label);
-          if (track === null) return;
-          selection.set(track); similar.mark(s, "accept");
-          Toasts.show(`Added “${label}” for ${fmtSpan(s.duration)} (${fmtClock(s.start)} – ${fmtClock(s.end)})`, { kind: "ok", ms: 3200 });
-          const n = similar.advance(); if (n) player.seek(sceneJumpFrame(n, fps));
+        onSelect: s => { player.pause(); player.seek(Math.round(s.t * video.fps)); selection.clear(); },       // jump; the gold suggested box appears on the video
+        onAdd: s => {                                                                   // one proposed object = one real box
+          const label = similar.scan.scan.label, fps = video.fps, b = s.box;
+          const box = store.create(Math.round(s.t * fps), { x: b[0], y: b[1], w: b[2], h: b[3] }, label);
+          if (!box) return;
+          selection.set(box.track); similar.mark(s, "accept");
+          const n = similar.advance(); if (n) player.seek(Math.round(n.t * fps));
+          else Toasts.show("All proposals checked", { kind: "ok" });
         },
-        onTrack: s => {                                                                 // add it AND let SAM follow it
-          if (assist.busy) return Toasts.show("SAM is busy — wait for the current track to finish", { kind: "info" });
-          const f0 = sceneJumpFrame(s, video.fps), b = nearestMoment(s, f0 / video.fps).box, name = (similar.scan.scan.label || "").toLowerCase().replace(/\s*\(.*\)/, "").trim();
-          similar.mark(s, "accept"); player.seek(f0);
-          assist.requestAt(f0, { x: b[0] + b[2] / 2, y: b[1] + b[3] / 2 }, { prompt: name || "sea creature", label: similar.scan.scan.label });
-        },
-        onReject: s => { similar.mark(s, "reject"); const n = similar.advance(); if (n) player.seek(sceneJumpFrame(n, video.fps)); } }),
+        onReject: s => { similar.mark(s, "reject"); const n = similar.advance(); if (n) player.seek(Math.round(n.t * video.fps)); else Toasts.show("All proposals checked", { kind: "ok" }); } }),
       new BoxListPanel($("#blist"), ctx),
     ];
     const chips = () => {
@@ -147,14 +140,14 @@ export class AnnotatorView {
     player.on("playstate", p => { $("#b-play").textContent = p ? "⏸" : "▶"; });
     refresh(); chips();
     similar.on("change", () => {                                              // scenes -> timeline lane
-      const d = similar.scan, ok = d && d.scan.state === "done" && d.scenes.length;
+      const d = similar.scan, ok = d && d.scan.state === "done" && d.proposals.length, half = (d?.scan.interval_s ?? 2) / 2;
       this.timeline.setOverlay(ok ? { label: `≈ ${d.scan.label.replace(/\s*\(.*\)/, "")}`, color: "#ffd166",
-        spans: d.scenes.map(s => [Math.round(s.start * video.fps), Math.round(s.end * video.fps), s.verdict, s.start === similar.selectedStart]) } : null);
+        spans: d.proposals.map(s => [Math.round((s.t - half) * video.fps), Math.round((s.t + half) * video.fps), s.verdict, s.start === similar.selectedStart]) } : null);
       if (d && d.scan.state === "done" && this.#announced !== d.scan.id) {
         this.#announced = d.scan.id;
-        const first = d.scenes.find(s => !s.verdict);
-        if (first && !similar.selected) { similar.select(first); player.seek(sceneJumpFrame(first, video.fps)); }          // go straight to the first suggestion
-        Toasts.show(d.scenes.length ? `Found ${d.scenes.length} possible match${d.scenes.length === 1 ? "" : "es"} (${fmtSpan(d.screen_time_s)} on screen) — check the gold box` : "Search done: nothing else like this", { kind: "ok" });
+        const first = d.proposals.find(s => !s.verdict);
+        if (first && !similar.selected) { similar.select(first); player.seek(Math.round(first.t * video.fps)); }          // go straight to the first suggestion
+        Toasts.show(d.proposals.length ? `Found ${d.proposals.length} proposed ${d.proposals.length === 1 ? "object" : "objects"} — check the gold box` : "Search done: nothing else like this", { kind: "ok" });
       }
     });
     similar.init();

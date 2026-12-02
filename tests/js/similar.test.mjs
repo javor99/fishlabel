@@ -104,7 +104,7 @@ test("the suggested box shows at the matching moments only (no stale box far fro
 test("selecting a scene exposes its box for the video overlay; advance() moves to the next undecided scene and wraps", async () => {
   const scenes = [scene({ start: 10, moments: [{ t: 10, box: [1, 1, 5, 5], score: .9 }] }), scene({ start: 30, verdict: "accept" }), scene({ start: 50 })];
   const api = { similarList: async () => [], similarStart: async () => ({ id: "s1" }), similarFeedback: async () => ({}),
-    similarResults: async () => ({ scan: { id: "s1", state: "done", label: "Lobster", interval_s: 2, progress: {} }, thresholds: {}, threshold: .7, presets, scenes }) };
+    similarResults: async () => ({ scan: { id: "s1", state: "done", label: "Lobster", interval_s: 2, progress: {} }, thresholds: {}, threshold: .7, presets, scenes, proposals: scenes }) };
   const s = new SimilarSearch({ api, videoId: "v", fps: 30 }); await s.start(1, 2);
   assert.equal(s.suggestion(10), null);                                                // nothing selected -> nothing drawn
   s.select(scenes[0]); assert.deepEqual(s.suggestion(10.3), { box: [1, 1, 5, 5], score: .9, t: 10, label: "Lobster" });
@@ -113,12 +113,4 @@ test("selecting a scene exposes its box for the video overlay; advance() moves t
   await s.mark(scenes[0], "accept"); assert.equal(s.advance(), null); assert.equal(s.selected, null);   // all decided
   assert.equal(s.preset, "balanced");                                                  // threshold .7 equals the balanced preset
   await s.mark(scenes[0], "accept"); assert.equal(scenes[0].verdict, "accept");        // mark() sets, it never toggles off
-});
-
-// What: Picking a possible match jumps to its FIRST sighting, not the best-scoring moment (which can be near the end).
-// How: A scene with sightings at 4 s, 6 s (best) and 8 s at 10 fps jumps to frame 40; a scene without moments falls back to its start.
-test("a possible match jumps to where the animal first appears", async () => {
-  const { sceneJumpFrame } = await import("../../static/js/annotator/similarHelpers.js");
-  assert.equal(sceneJumpFrame({ start: 3.5, moments: [{ t: 6 }, { t: 4 }, { t: 8 }] }, 10), 40);
-  assert.equal(sceneJumpFrame({ start: 3.5 }, 10), 35);
 });

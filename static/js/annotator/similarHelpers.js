@@ -21,10 +21,3 @@ export function suggestionAt(scene, t, intervalSeconds) {
 export function nearestMoment(scene, t) {
   return scene.moments.reduce((a, m) => (Math.abs(m.t - t) < Math.abs(a.t - t) ? m : a), scene.moments[0]);
 }
-
-/** Where to jump when a possible match is picked: its FIRST sighting, so you watch the animal appear (not the best-scoring
- *  moment, which can be near the scene's end). */
-export function sceneJumpFrame(scene, fps) {
-  const t = scene?.moments?.length ? Math.min(...scene.moments.map(m => m.t)) : scene?.start ?? 0;
-  return Math.round(t * fps);
-}

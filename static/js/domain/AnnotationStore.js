@@ -51,14 +51,6 @@ export class AnnotationStore extends Emitter {
   create(frame, rect, label, track = this.nextTrack++) {
     return this.transaction(() => this.#insert(frame, rect, label, track));
   }
-  /** One new track from several sightings ({frame, x, y, w, h}): ONE undo step. The boxes in between are interpolated and the
-   *  track ends at the last sighting. Returns the new track number, or null. */
-  createTrack(sightings, label) {
-    if (this.readOnly || !sightings.length) return null;
-    const track = this.nextTrack++, sorted = [...sightings].sort((a, b) => a.frame - b.frame);
-    this.transaction(() => { for (const d of sorted) this.#insert(d.frame, d, label, track); this.boxes.at(-1).end = true; });
-    return track;
-  }
   remove(box) { if (!box || box.ghost) return; this.transaction(() => { this.boxes = this.boxes.filter(b => b !== box); }); }
   removeTrack(track) { this.transaction(() => { this.boxes = this.boxes.filter(b => b.track !== track); }); }
   /** The label belongs to the animal (track), not one frame: relabel every box of the track. */

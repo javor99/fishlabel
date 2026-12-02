@@ -11,8 +11,10 @@ export class SimilarSearch extends Emitter {
   #timer = null;
   constructor({ api, videoId, fps, pollMs = 1500 }) { super(); Object.assign(this, { api, videoId, fps, pollMs }); }
 
-  get selected() { return this.scan?.scenes.find(s => s.start === this.selectedStart) ?? null; }
-  /** Select a scene (its suggested box is drawn on the video). */
+  /** The proposed objects, in video order (one box each). */
+  get items() { return this.scan?.proposals ?? []; }
+  get selected() { return this.items.find(s => s.start === this.selectedStart) ?? null; }
+  /** Select a proposal (its suggested box is drawn on the video). */
   select(scene) { this.selectedStart = scene ? scene.start : null; this.emit("change"); }
   /** The box to draw on the video at time t for the selected scene, or null. */
   suggestion(t) {
@@ -22,7 +24,7 @@ export class SimilarSearch extends Emitter {
   }
   /** Move to the next scene you haven't decided on yet (wraps around). Returns it, or null when everything is decided. */
   advance() {
-    const list = this.scan?.scenes ?? []; if (!list.length) return null;
+    const list = this.items; if (!list.length) return null;
     const i = Math.max(0, list.findIndex(s => s.start === this.selectedStart));
     for (let k = 1; k <= list.length; k++) { const s = list[(i + k) % list.length]; if (!s.verdict) { this.select(s); return s; } }
     this.select(null); return null;

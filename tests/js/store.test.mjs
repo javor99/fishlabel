@@ -159,15 +159,3 @@ test("removalDetails lists only species that lose footage, with their seconds", 
   assert.ok(Math.abs(d.total - 15) < 1e-9);
   assert.equal(removalDetails(["Unused"], {}, {}), null);
 });
-
-// What: Accepting a find-similar match labels its whole stretch as ONE track, in ONE undo step.
-// How: Three sightings (frames 10, 30, 50) become one track whose boxes between are interpolated, it ends at the last sighting, and undo removes it all.
-test("createTrack adds a whole match as one track and one undo step", () => {
-  const s = new AnnotationStore([], { fps: 10, frameCount: 100 });
-  const t = s.createTrack([{ frame: 30, x: 5, y: 5, w: 10, h: 10 }, { frame: 10, x: 1, y: 1, w: 10, h: 10 }, { frame: 50, x: 9, y: 9, w: 10, h: 10 }], "Wrasse");
-  assert.equal(new Set(s.boxes.map(b => b.track)).size, 1); assert.equal(s.boxes.length, 3);
-  assert.ok(s.visibleAt(20).some(b => b.track === t && b.ghost));            // between sightings: interpolated
-  assert.equal(s.visibleAt(60).filter(b => b.track === t).length, 0);        // ends at the last sighting
-  s.undo(); assert.equal(s.boxes.length, 0);
-  s.readOnly = true; assert.equal(s.createTrack([{ frame: 1, x: 0, y: 0, w: 5, h: 5 }], "x"), null);
-});
