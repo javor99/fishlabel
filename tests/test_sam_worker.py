@@ -352,3 +352,60 @@ def test_server_forwards_notes_and_box_without_frame_offsets(tmp_path):
     body = dict(video_id="abc", frame=7, x=1, y=1, width=100, height=100, fps=25, max_frames=3, prompts=["a"], box=[.1, .1, .2, .2])
     out = [json.loads(l) for l in c.post("/track", json=body).text.splitlines()]
     assert out[0] == {"note": "trying 'a'"} and out[1]["frame"] == 7 and eng.seen == (["a"], [.1, .1, .2, .2])
+
+
+def _by_name_predictor(tracks, log):
+    """Every name matches the click; what follows depends on the name: tracks[name] = presence per frame."""
+    class P:
+        cur = None
+
+        def handle_request(self, request):
+            t = request["type"]; log.append((t, request.get("text")))
+            if t == "start_session": return {"session_id": "s"}
+            if t == "add_prompt":
+                P.cur = request.get("text")
+                return {"frame_index": 0, "outputs": outputs()}
+            return {}
+
+        def handle_stream_request(self, request):
+            yield from frames(*tracks.get(P.cur, [True, True]))
+    return P()
+
+
+def test_a_track_lost_early_is_retried_with_the_other_names_and_the_longest_wins():
+    """'spiny lobster' is lost after about 2 s but 'european lobster' follows the animal to the end.
+    How: The first name loses the object, the second follows it. Expects the first track live, then a restart marker naming
+    'european lobster' followed by the longer track, and no third name tried once a track reached the horizon.
+    """
+    log = []
+    n = 12
+    tracks = {"spiny lobster": [True] * 3 + [False] * MAX_MISSES + [False] * 10, "european lobster": [True] * (n + 1), "lobster": [True] * 2}
+    stream = list(Sam3Engine(_by_name_predictor(tracks, log), torch_module=_T).track("clip", n, 60, 40, 200, 100, ["spiny lobster", "european lobster", "lobster"]))
+    marks = [i for i, o in enumerate(stream) if o.get("restart")]
+    assert len(marks) == 1 and stream[marks[0]]["prompt"] == "european lobster"
+    before, after = boxes(stream[:marks[0]]), boxes(stream[marks[0] + 1:])
+    assert before and before[-1].get("end") and len(before) < len(after) == n + 1
+    assert [c[1] for c in log if c[0] == "add_prompt"] == ["spiny lobster", "european lobster"]   # stops once one reaches the end
+
+
+def test_a_retry_that_is_not_longer_is_dropped_and_a_full_length_first_track_is_never_retried():
+    """Retries only replace the track if they are clearly better.
+    How: Every name loses the object after 3 frames, so no restart is sent (the first track stays). Then a first track that reaches the horizon tries nothing else.
+    """
+    log = []
+    lost = [True] * 3 + [False] * (MAX_MISSES + 5)
+    stream = list(Sam3Engine(_by_name_predictor({"a": lost, "b": lost, "c": lost}, log), torch_module=_T).track("clip", 12, 60, 40, 200, 100, ["a", "b", "c"]))
+    assert not any(o.get("restart") for o in stream) and len(boxes(stream)) == 3
+    log.clear()
+    list(Sam3Engine(_by_name_predictor({"a": [True] * 13}, log), torch_module=_T).track("clip", 12, 60, 40, 200, 100, ["a", "b"]))
+    assert [c[1] for c in log if c[0] == "add_prompt"] == ["a"]
+
+
+def test_the_same_animal_proposed_under_several_names_counts_once():
+    """Scanning with several names must not list one animal three times.
+    How: Two near-identical boxes (different names) and one far box; keeps the more confident of the pair plus the far one.
+    """
+    from sam_worker.engines import _merge_duplicates
+    dets = [{"box": [.1, .1, .2, .2], "prob": .7}, {"box": [.11, .1, .2, .2], "prob": .9}, {"box": [.6, .6, .1, .1], "prob": .5}]
+    out = _merge_duplicates(dets)
+    assert [d["prob"] for d in out] == [.9, .5]

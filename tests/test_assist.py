@@ -258,3 +258,36 @@ def test_glitchy_tracker_output_is_smoothed_before_it_reaches_the_user(tmp_path,
         out = lines(c.post(f"/api/videos/{v['id']}/assist/track", json={"frame": 0, "x": 110, "y": 70, "prompt": "x"}))
         heights = [b["h"] for b in out]
         assert len(out) == 21 and max(heights) < 36 and min(heights) > 26             # no 5x spikes, no sudden steps
+
+
+def test_a_restart_from_the_tracker_replaces_the_short_track_with_the_longer_one(tmp_path, sample_video):
+    """When the tracker finds a longer track with another name, the client is told to drop the first one.
+    How: A tracker yields 3 boxes, a restart marker naming 'european lobster', then 12 boxes (with a search note in between).
+    Expects the stream: 3 boxes, a {restart, prompt} line, then the 12 boxes, with the notes never mistaken for boxes.
+    """
+    from app.domain.models import TrackedBox, TrackNote, TrackRestart
+
+    class Retry(FakeTracker):
+        def track(self, req):
+            for i in range(3):
+                yield TrackedBox(req.frame + i, 10, 10, 20, 20, 0.9)
+            yield TrackNote("track ended early, also trying 'european lobster'")
+            yield TrackRestart("european lobster")
+            for i in range(12):
+                yield TrackedBox(req.frame + i, 12, 12, 20, 20, 0.9)
+    with make_client(tmp_path, Retry(), max_seconds=2.0) as c:
+        v = upload_and_wait(c, sample_video)
+        r = c.post(f"/api/videos/{v['id']}/assist/track", json={"frame": 0, "x": 15, "y": 15})
+        items = [json.loads(l) for l in r.text.splitlines() if l.strip()]
+        kinds = ["restart" if "restart" in d else "box" for d in items if "restart" in d or "frame" in d]
+        assert kinds == ["box"] * 3 + ["restart"] + ["box"] * 12
+        assert next(d for d in items if "restart" in d)["prompt"] == "european lobster"
+
+
+def test_scan_proposals_are_broad_but_keep_the_species_name():
+    """Find-similar asks SAM for the species' own name plus broad words, never just one name.
+    How: 'Spiny lobster' -> its name + 'sea creature' + 'animal'; generic labels like 'Fish (unidentified)' add no name.
+    """
+    from app.services.similar_service import broad_prompts
+    assert broad_prompts("Spiny lobster") == ["spiny lobster", "sea creature", "animal"]
+    assert broad_prompts("Fish (unidentified)") == ["sea creature", "animal"]

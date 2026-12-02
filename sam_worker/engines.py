@@ -10,6 +10,8 @@ from typing import Iterator
 from .decode import decode_object, pick_object_at
 
 _END = object()
+MAX_RETRIES = 3                                 # other names tried after the first track was lost early
+MIN_GAIN_FRAMES = 5                             # a retry must beat the first track by this many frames to replace it
 MAX_MISSES = 5                                  # consecutive frames without the object before the track is ended
 GENERIC_NAMES = ("sea creature", "animal")     # tried after the AI's names; the click picks which animal
 CLICK_BOX_FRACTION = 0.085                      # last resort: square of this fraction of the frame width around the click
@@ -143,37 +145,75 @@ class Sam3Engine(Engine):
             finally:
                 with self._amp():
                     p.handle_request(dict(type="close_session", session_id=sid))
-        return out
+        return {f: _merge_duplicates(d) for f, d in out.items()}
 
     def track(self, clip_dir, n_frames, x, y, width, height, prompts=None, box=None):
+        """Follow the clicked object. The first name SAM accepts is tracked live. If that track is LOST early (the
+        name matched, but SAM latched onto something else or dropped the animal: 'spiny lobster' 2 s, 'European
+        lobster' 10 s), the other names are tried too and the longest track wins; a longer one replaces the first
+        by a {"restart": True, "prompt": name} line followed by its boxes."""
         p = self.p
         names = [t.strip() for t in (prompts or []) if t and t.strip()] or [self.DEFAULT_PROMPT]
         with self._amp():
             sid = p.handle_request(dict(type="start_session", resource_path=str(clip_dir)))["session_id"]
         try:
-            outputs = obj_id = None
-            for i, (label, kwargs, rough) in enumerate(self._attempts(names, box, x, y, width, height)):
-                yield {"note": f"trying {label}"}
-                if i:
-                    with self._amp():                        # forget the previous (failed) prompt, keep frames loaded
+            streaming, best, retries, used = False, 0, 0, 0
+            for label, kwargs, rough in self._attempts(names, box, x, y, width, height):
+                if streaming and retries >= MAX_RETRIES:
+                    break
+                yield {"note": f"trying {label}" if not streaming else f"track ended early, also trying {label}"}
+                if used:
+                    with self._amp():                        # forget the previous prompt, keep frames loaded
                         p.handle_request(dict(type="reset_session", session_id=sid))
+                used += 1
                 with self._amp():
                     r = p.handle_request(dict(type="add_prompt", session_id=sid, frame_index=0, **kwargs))
                 outputs = r.get("outputs")
                 obj_id = pick_object_at(outputs, x, y, width, height)
-                if obj_id is not None:
+                if obj_id is None:
+                    continue
+                first = decode_object(outputs, obj_id, width, height)
+                stream = p.handle_stream_request(dict(type="propagate_in_video", session_id=sid))
+                follow = _follow(self._stepwise(stream), obj_id, first, width, height, n_frames)
+                if not streaming:
+                    streaming = True
                     yield {"note": f"found with {label}" + (" — rough outline, please check it" if rough else "")}
-                    break
-            if obj_id is None:
-                return                                       # nothing at all under the click
-            first = decode_object(outputs, obj_id, width, height)
-            if first:
-                yield {"frame": 0, **first}                  # pops out immediately, before tracking runs
-            stream = p.handle_stream_request(dict(type="propagate_in_video", session_id=sid))
-            yield from _follow(self._stepwise(stream), obj_id, first, width, height, n_frames)
+                    last = None
+                    if first:
+                        best, last = 1, {"frame": 0, **first}
+                        yield last                           # pops out immediately, before tracking runs
+                    for d in follow:                         # live
+                        best, last = best + 1, d
+                        yield d
+                    if not (last and last.get("end")):
+                        return                               # followed to the horizon: done
+                    continue
+                retries += 1
+                got = ([{"frame": 0, **first}] if first else []) + list(follow)    # buffered: only shown if it is better
+                if len(got) > best + MIN_GAIN_FRAMES:
+                    best = len(got)
+                    yield {"restart": True, "prompt": kwargs.get("text")}
+                    yield from got
+                    if not got[-1].get("end"):
+                        return
         finally:
             with self._amp():
                 p.handle_request(dict(type="close_session", session_id=sid))
+
+
+def _iou(a: list[float], b: list[float]) -> float:
+    ix, iy = max(0.0, min(a[0] + a[2], b[0] + b[2]) - max(a[0], b[0])), max(0.0, min(a[1] + a[3], b[1] + b[3]) - max(a[1], b[1]))
+    inter = ix * iy
+    return inter / (a[2] * a[3] + b[2] * b[3] - inter) if inter else 0.0
+
+
+def _merge_duplicates(dets: list[dict], threshold: float = 0.6) -> list[dict]:
+    """The same animal proposed under several names counts once: keep the most confident box of each overlapping group."""
+    kept: list[dict] = []
+    for d in sorted(dets, key=lambda d: -d["prob"]):
+        if all(_iou(d["box"], k["box"]) < threshold for k in kept):
+            kept.append(d)
+    return kept
 
 
 def _follow(stream, obj_id: int, first: dict | None, width: int, height: int, n_frames: int) -> Iterator[dict]:

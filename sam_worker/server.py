@@ -91,7 +91,7 @@ def create_worker_app(engine: Engine, cache_dir: Path, clip_factory=extract_clip
                     with clip_factory(src, b.frame, b.max_frames, b.fps) as clip:
                         any_box = False
                         for d in engine.track(clip, b.max_frames, b.x, b.y, b.width, b.height, b.prompts or ([b.prompt] if b.prompt else None), b.box):
-                            if "note" in d:                              # search progress, not a box
+                            if "note" in d or d.get("restart"):          # search progress / "replace the track so far", not a box
                                 yield json.dumps(d) + "\n"
                                 continue
                             any_box = True

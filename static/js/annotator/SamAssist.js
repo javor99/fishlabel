@@ -47,6 +47,12 @@ export class SamAssist extends Emitter {
         if (d.error) throw new Error(d.error);
         if (d.ping) continue;
         if (d.stage) { this.emit("state", { phase: "waiting", stage: d.stage, pct: d.pct, detail: d.detail, prompt: this.lastPrompt, described: this.described }); continue; }
+        if (d.restart) {                                                    // a longer track was found with another name: replace the short one
+          if (track !== null) this.store.discardTrack(track);
+          count = 0;
+          if (d.prompt && !GENERIC.has(d.prompt.trim().toLowerCase())) { this.lastPrompt = d.prompt; trackLabel = await this.#labelFor([d.prompt]); }
+          continue;
+        }
         if (d.frame === undefined) {
           this.lastPrompt = d.prompt; this.described = !!d.described;
           label = opts.label ? Promise.resolve(opts.label) : this.#labelFor(d.prompts?.length ? d.prompts : (d.prompt ? [d.prompt] : []));   // resolved while SAM works

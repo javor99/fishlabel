@@ -193,7 +193,7 @@ def test_sam_detect_runs_one_session_per_prompt_and_returns_normalised_boxes():
                                                      "out_boxes_xywh": np.array([[.1, .1, .2, .2], [.5, .5, .1, .1]])}} if f != 1 else \
                       {"frame_index": f, "outputs": {"out_obj_ids": np.array([], int), "out_probs": np.array([]), "out_boxes_xywh": np.zeros((0, 4))}}
     out = Sam3Engine(P(), torch_module=T).detect("clip", 3, ["sea creature", "fish"])
-    assert sorted(out) == [0, 2] and len(out[0]) == 4                                          # 2 objects x 2 prompts on frames 0 and 2
+    assert sorted(out) == [0, 2] and len(out[0]) == 2                                          # 2 objects found by both prompts count once each, on frames 0 and 2
     assert out[0][0] == {"box": [.1, .1, .2, .2], "prob": .9}
     assert [x for x in log if x[0] == "add_prompt"] == [("add_prompt", "sea creature"), ("add_prompt", "fish")]
     assert [x[0] for x in log].count("close_session") == 2

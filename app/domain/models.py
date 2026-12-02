@@ -239,6 +239,12 @@ class TrackNote:
 
 
 @dataclass
+class TrackRestart:
+    """The tracker found a longer track with another name: drop the boxes so far, what follows replaces them."""
+    prompt: Optional[str] = None
+
+
+@dataclass
 class Description:
     """What the AI says is under the click: names (specific -> broad) and a tight box (normalised xywh)."""
     names: list

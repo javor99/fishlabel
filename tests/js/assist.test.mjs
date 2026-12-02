@@ -140,3 +140,21 @@ test("a specific AI name wins over the generic 'fish'", async () => {
   await a.init(); await a.requestAt(3, { x: 3, y: 3 });
   assert.deepEqual([...new Set(store.boxes.map(b => b.label))], ["Wrasse"]); assert.ok(cat.has("Wrasse"));
 });
+
+// What: When the tracker restarts with a longer track under another name, the short one is replaced and relabelled.
+// How: Stream gives 2 boxes, a restart naming 'european lobster', then 5 boxes. Expects only the 5 boxes, labelled 'European lobster'.
+test("a restart replaces the short track with the longer one and relabels it", async () => {
+  const saved = [];
+  const store = new AnnotationStore([], { fps: 10, frameCount: 100 }), selection = new Selection(), cat = new LabelCatalog([{ name: "Shark", color: "#f00" }]);
+  const api = { assistStatus: async () => ({ available: true, max_seconds: 10 }), assistPrepare: async () => ({ state: "ready", pct: 1 }), assistPrepareStatus: async () => ({ state: "ready", pct: 1 }),
+    assistTrack: async function* () {
+      yield { prompt: "spiny lobster", prompts: ["spiny lobster"], described: true };
+      yield { frame: 3, x: 1, y: 1, w: 5, h: 5 }; yield { frame: 4, x: 1, y: 1, w: 5, h: 5 };
+      yield { restart: true, prompt: "european lobster" };
+      for (let f = 3; f < 8; f++) yield { frame: f, x: 2, y: 2, w: 5, h: 5 };
+    }, saveLabels: async l => { saved.push(l); return l; } };
+  const a = new SamAssist({ api, store, selection, labels: cat, videoId: "v", fps: 10 });
+  await a.init(); await a.requestAt(3, { x: 3, y: 3 });
+  assert.equal(store.boxes.length, 5); assert.deepEqual([...new Set(store.boxes.map(b => b.label))], ["European lobster"]);
+  assert.equal(new Set(store.boxes.map(b => b.track)).size, 1);
+});

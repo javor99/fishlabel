@@ -15,6 +15,19 @@ from .video_service import VideoService
 MAX_REFERENCES, MIN_REF_SIDE = 12, 10
 
 
+BROAD_PROMPTS = ("sea creature", "animal")
+
+
+def broad_prompts(label: str) -> list[str]:
+    """What SAM is asked to propose when scanning: the species' own name (if it is a real one), then broad words, so a
+    candidate is found even where SAM does not know the exact name. Everything proposed is then compared with the
+    reference by appearance, so a wider net only costs time, not precision."""
+    import re
+    stem = re.sub(r"\(.*?\)", " ", label or "").strip().lower()
+    names = [stem] if stem and stem not in ("fish", "unidentified", *BROAD_PROMPTS) else []
+    return [*names, *BROAD_PROMPTS]
+
+
 class SimilarService:
     """Find more of what you tracked, across the whole video. The heavy lifting runs on the GPU worker; this service
     prepares the video, starts the scan, keeps polling it in the background (so closing the browser doesn't stop it),
@@ -49,7 +62,7 @@ class SimilarService:
         scan = SimilarScan(id=uuid.uuid4().hex[:10], video_id=video_id, track=track, label=boxes[0].label, created=time.time(),
                            reference=[{"frame": b.frame, "box": [b.x, b.y, b.w, b.h]} for b in picked],
                            reference_range=(boxes[0].frame / v.fps, (boxes[-1].frame + 1) / v.fps),
-                           params={"interval_s": interval_s, "prompts": prompts or ["sea creature"]})
+                           params={"interval_s": interval_s, "prompts": prompts or broad_prompts(boxes[0].label)})
         scan.progress["total_s"] = round(v.duration or 0, 1)
         self.repo.save(scan)
         threading.Thread(target=self._run, args=(scan.id,), daemon=True).start()

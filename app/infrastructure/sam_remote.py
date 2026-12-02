@@ -7,7 +7,7 @@ from typing import Iterator
 import httpx
 
 from ..domain.errors import NothingFound, TrackerUnavailable, UpstreamError
-from ..domain.models import TrackedBox, TrackerStatus, TrackNote, TrackRequest
+from ..domain.models import TrackedBox, TrackerStatus, TrackNote, TrackRequest, TrackRestart
 from ..domain.ports import ObjectTracker, SimilaritySearcher
 
 
@@ -80,6 +80,9 @@ class RemoteSamTracker(ObjectTracker):
                         d = json.loads(line)
                         if "note" in d:
                             yield TrackNote(d["note"])
+                            continue
+                        if d.get("restart"):
+                            yield TrackRestart(d.get("prompt"))
                             continue
                         if "error" in d:
                             raise (NothingFound if d.get("kind") == "nothing_found" else UpstreamError)(d["error"])

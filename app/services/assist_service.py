@@ -6,7 +6,7 @@ from dataclasses import asdict
 from typing import Iterator
 
 from ..domain.errors import DomainError, InvalidInput, NothingFound, TrackerUnavailable, UpstreamError
-from ..domain.models import TrackedBox, TrackNote, TrackRequest
+from ..domain.models import TrackedBox, TrackNote, TrackRequest, TrackRestart
 from ..domain.ports import ObjectDescriber, ObjectTracker, VideoProcessor
 from .track_smoother import SmoothingConfig, TrackSmoother
 from .video_service import VideoService
@@ -102,9 +102,15 @@ class AssistService:
                                    "Type another word in the Magic click box or draw the box by hand.")
             if self.activity:
                 self.activity.record("sam_track", v.id, v.name, {"prompt": prompts[0] if prompts else "", "described": described, "frame": frame})
-            smoother = TrackSmoother(v.fps, self.smoothing)                       # no sudden jumps ever reach the user
-            for tb in smoother.smooth(self._bounded(first, stream, max_frames + 1, frame)):
-                yield asdict(tb)
+            while first is not None:                               # one pass per track; a restart means "a longer one was found"
+                restart: list[TrackRestart] = []
+                smoother = TrackSmoother(v.fps, self.smoothing)                   # no sudden jumps ever reach the user
+                for tb in smoother.smooth(self._bounded(first, self._until_restart(stream, restart), max_frames + 1, frame)):
+                    yield asdict(tb)
+                if not restart:
+                    break
+                yield {"restart": True, "prompt": restart[0].prompt}
+                first = next(stream, None)
         except DomainError as e:
             yield {"error": str(e), "kind": next((k for t, k in _KINDS.items() if isinstance(e, t)), "error")}
         finally:
@@ -130,6 +136,16 @@ class AssistService:
                 quiet = time.monotonic()
                 yield {"ping": 1}
             time.sleep(0.25)
+
+    @staticmethod
+    def _until_restart(stream, seen: list):
+        """Boxes up to the tracker's restart marker (which is recorded in `seen`), so the next track starts clean."""
+        for item in stream:
+            if isinstance(item, TrackRestart):
+                seen.append(item)
+                return
+            if not isinstance(item, TrackNote):               # search notes after the first box are not boxes
+                yield item
 
     @staticmethod
     def _bounded(first: TrackedBox, rest: Iterator[TrackedBox], limit: int, start: int):

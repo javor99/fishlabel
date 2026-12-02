@@ -87,6 +87,8 @@ export class AnnotationStore extends Emitter {
 
   /** Assisted tracking adds many boxes as ONE undo step: beginAuto() once, then appendAuto() per batch. */
   beginAuto() { if (this.readOnly) return null; this.history.record(this.boxes); return this.nextTrack++; }
+  /** Drops every box of an assisted track that is still being built (no undo step: it is part of the same click). */
+  discardTrack(track) { this.boxes = this.boxes.filter(b => b.track !== track); this.#commit(); }
   appendAuto(track, label, items) {
     for (const d of items) {
       const b = { id: this.nextId++, frame: d.frame, track, label, x: d.x, y: d.y, w: d.w, h: d.h, auto: true };
