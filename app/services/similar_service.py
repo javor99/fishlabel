@@ -28,11 +28,6 @@ def broad_prompts(label: str) -> list[str]:
     return [*names, *BROAD_PROMPTS]
 
 
-def verdict_key(t: float) -> str:
-    """One accept/reject per proposed object, identified by its time in the video."""
-    return f"{t:.2f}"
-
-
 class SimilarService:
     """Find more of what you tracked, across the whole video. The heavy lifting runs on the GPU worker; this service
     prepares the video, starts the scan, keeps polling it in the background (so closing the browser doesn't stop it),
@@ -182,38 +177,19 @@ class SimilarService:
         for name, t in (("strict", min(0.99, base + 0.08)), ("balanced", base), ("loose", max(th.get("floor", 0.0), base - 0.08))):
             n = sum(1 for s in build_scenes(scan.candidates, t, scan.params.get("interval_s", 2.0), v.duration or 0.0, scan.reference_range)
                     if include_reference or not s.is_reference)
-            k = len(self._proposals(scan, t, v, include_reference))
-            presets[name] = {"threshold": round(t, 4), "scenes": n, "proposals": k}
+            presets[name] = {"threshold": round(t, 4), "scenes": n}
         items = []
         for s in shown:
             d = s.to_dict()                                          # stretches of video where matches were found (timeline highlight)
             d["frame"] = round(s.best["t"] * v.fps)
             items.append(d)
-        proposals = self._proposals(scan, used, v, include_reference)
         return {"scan": {"id": scan.id, "video_id": scan.video_id, "track": scan.track, "label": scan.label, "state": scan.state,
                          "stage": scan.stage, "error": scan.error, "progress": scan.progress, "created": scan.created,
                          "interval_s": scan.params.get("interval_s"), "reference_range": list(scan.reference_range),
                          "references": len(scan.reference)},
-                "thresholds": th, "threshold": used, "auto_threshold": auto, "presets": presets, "scenes": items, "proposals": proposals,
+                "thresholds": th, "threshold": used, "auto_threshold": auto, "presets": presets, "scenes": items,
                 "screen_time_s": total_screen_time(scenes, include_reference), "video_duration_s": v.duration,
                 "reference_screen_time_s": round(sum(s.duration for s in scenes if s.is_reference), 2)}
-
-    def _proposals(self, scan: SimilarScan, threshold: float, v, include_reference: bool = False) -> list[dict]:
-        """Every proposed object, one by one (time + box + how alike), in video order: what the user goes through and accepts
-        or rejects. Objects on the track the search started from are not proposals. Shaped like a one-moment scene so the
-        client can treat them uniformly (start == end == t)."""
-        interval = scan.params.get("interval_s", 2.0)
-        scenes = build_scenes(scan.candidates, threshold, interval, v.duration or 0.0, scan.reference_range)
-        spans = [(s.start, s.end) for s in scenes if include_reference or not s.is_reference]
-        out = []
-        for c in sorted(scan.candidates, key=lambda c: c["t"]):
-            if c["score"] < threshold or not any(a <= c["t"] <= b for a, b in spans):
-                continue
-            m = {"t": c["t"], "box": c["box"], "score": c["score"]}
-            out.append({"start": c["t"], "end": c["t"], "t": c["t"], "box": c["box"], "score": c["score"], "duration": 0,
-                        "best": {**m, "thumb": c.get("thumb")}, "moments": [m], "frame": round(c["t"] * v.fps),
-                        "verdict": scan.verdicts.get(verdict_key(c["t"]))})
-        return out
 
     # ------------------------------------------------------------------ actions
     def _is_cancelled(self, scan_id: str) -> bool:
@@ -233,14 +209,3 @@ class SimilarService:
     def delete(self, scan_id: str) -> None:
         self.cancel(scan_id)
         self.repo.delete(scan_id)
-
-    def feedback(self, scan_id: str, start: float, verdict: str | None) -> None:
-        if verdict not in (None, "accept", "reject"):
-            raise InvalidInput("verdict must be accept, reject or null")
-        scan = self.get(scan_id)
-        key = verdict_key(start)
-        if verdict is None:
-            scan.verdicts.pop(key, None)
-        else:
-            scan.verdicts[key] = verdict
-        self.repo.save(scan)

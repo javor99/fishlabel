@@ -57,15 +57,14 @@ def test_nobody_can_reach_someone_elses_video_by_any_route(app, sample_video):
 
 def test_similar_scans_belong_to_the_videos_owner(app, sample_video):
     """A search result can be read only by the video's owner.
-    How: A scan id is registered for Anemo 1's video. Anemo 2 gets the guard's 404 on results, delete and feedback; the owner gets past the guard (whatever the handler then says).
+    How: A scan id is registered for Anemo 1's video. Anemo 2 gets the guard's 404 on results and delete; the owner gets past the guard (whatever the handler then says).
     """
     a, _ = login(app, P.A1); b, _ = login(app, P.A2)
     vid = upload(a, sample_video)
     sim = app.state.container.similar_service
     from app.domain.models import SimilarScan
     mk = lambda: sim.repo.save(SimilarScan(id="scan123456", video_id=vid, track=1, label="Fish", created=time.time(), reference=[], reference_range=(0, 1), params={}))
-    for method, url, body in (("GET", "/api/similar/scan123456", None), ("DELETE", "/api/similar/scan123456", None),
-                              ("POST", "/api/similar/scan123456/feedback", {"start": 0, "verdict": "accept"})):
+    for method, url, body in (("GET", "/api/similar/scan123456", None), ("DELETE", "/api/similar/scan123456", None)):
         mk()                                                                                           # the owner's DELETE removes it, so re-create each round
         rb = b.request(method, url, json=body)                                                         # the guard's message, exactly
         assert rb.status_code == 404 and rb.json()["detail"] == f"video {vid} not found", url

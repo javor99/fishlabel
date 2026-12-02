@@ -1,7 +1,7 @@
 /** Data-driven key bindings: add a row to extend, nothing else changes. */
 export class KeyboardController {
-  constructor({ commands, player, store, interaction, labels, isBlocked, onHelp = () => {}, onLanes = () => {}, onDecide = () => false }) {
-    this.onHelp = onHelp; this.onLanes = onLanes; this.onDecide = onDecide;
+  constructor({ commands, player, store, interaction, labels, isBlocked, onHelp = () => {}, onLanes = () => {} }) {
+    this.onHelp = onHelp; this.onLanes = onLanes;
     this.c = commands; this.player = player; this.store = store; this.interaction = interaction; this.labels = labels; this.isBlocked = isBlocked;
     const step = e => e.shiftKey ? 10 : 1;
     this.bindings = [
@@ -22,8 +22,6 @@ export class KeyboardController {
       [e => e.key.toLowerCase() === "l", () => this.onLanes()],
       [e => e.key === "Escape", () => { this.c.assist?.cancel(); this.c.selection.clear(); }],
       [e => e.key.toLowerCase() === "s", () => this.c.assist?.toggle()],
-      [e => e.key.toLowerCase() === "y" && this.onDecide("accept"), () => {}],   // Find similar: Y = yes, N = no (only when a proposal is on screen)
-      [e => e.key.toLowerCase() === "n" && this.onDecide("reject"), () => {}],
       [e => e.key === "Tab", e => this.c.cycleSelection(e.shiftKey ? -1 : 1)],
     ];
     this.modBindings = [

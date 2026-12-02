@@ -102,35 +102,18 @@ export class AnnotatorView {
     const ctx = { store, viewport, selection, labels, player, assist };
     const interaction = new InteractionController(cv, ctx);
     const commands = new Commands({ ...ctx, notify: m => Toasts.show(m, { kind: "info", ms: 3800 }) });
-    this.stage = new StageRenderer({ canvas: cv, video: vidEl, interaction, similar, ...ctx });
+    this.stage = new StageRenderer({ canvas: cv, video: vidEl, interaction, ...ctx });
     this.timeline = new Timeline(tl, { store, player, tip: $("#tltip"), labels });
     this.saver = new AutoSaver({ api: this.api, videoId: video.id, store, onStatus: (t, bad) => this.#status(t, bad), onLost: e => this.lock?.lost(e.holder) });
-    this.keys = new KeyboardController({ commands, player, store, interaction, labels, onHelp: () => this.#help(), onLanes: () => this.toggleLanes?.(), onDecide: v => this.simPanel?.decide(v),
+    this.keys = new KeyboardController({ commands, player, store, interaction, labels, onHelp: () => this.#help(), onLanes: () => this.toggleLanes?.(),
       isBlocked: () => !this.modal.classList.contains("hidden") });
     this.persist = debounce(f => this.api.saveProgress(video.id, f).catch(() => {}), 1200);
 
-    const decisions = [];                                                          // this session's find-similar answers (for Undo)
-    const nextProposal = () => { const n = this.similar.advance(); if (n) this.player.seek(Math.round(n.t * video.fps)); else Toasts.show("All proposals checked", { kind: "ok" }); };
     const editor = new LabelEditor(this.modal, { api: this.api, labels, store, player });
     const panels = [
       new LabelPanel($("#labs"), { ...ctx, commands, onEdit: () => editor.open() }),
       new SelectionPanel($("#selsec"), { ...ctx, commands, similar, canSearch: () => assist.available, duration: video.duration }),
-      this.simPanel = new SimilarPanel($("#simcard"), { similar,
-        onSelect: s => { player.pause(); player.seek(Math.round(s.t * video.fps)); selection.clear(); },       // jump; the gold suggested box appears on the video
-        canUndo: () => decisions.length > 0,
-        onAdd: s => {                                                                   // one proposed object = one real box, then straight on to the next
-          if (store.readOnly) return Toasts.show("This video is read-only right now (someone else is editing it)", { kind: "info" });
-          const label = similar.scan.scan.label, b = s.box;
-          const box = store.create(Math.round(s.t * video.fps), { x: b[0], y: b[1], w: b[2], h: b[3] }, label);
-          if (!box) return;
-          decisions.push({ s, box }); selection.set(box.track); similar.mark(s, "accept"); nextProposal();
-        },
-        onReject: s => { decisions.push({ s }); similar.mark(s, "reject"); nextProposal(); },
-        onUndo: () => {                                                                 // take back the last answer and show that proposal again
-          const d = decisions.pop(); if (!d) return;
-          if (d.box) store.remove(d.box);
-          similar.mark(d.s, null); similar.select(d.s); player.pause(); player.seek(Math.round(d.s.t * video.fps));
-        } }),
+      this.simPanel = new SimilarPanel($("#simcard"), { similar, onSelect: sc => { player.pause(); player.seek(Math.round(sc.start * video.fps)); selection.clear(); } }),
       new BoxListPanel($("#blist"), ctx),
     ];
     const chips = () => {
@@ -146,15 +129,13 @@ export class AnnotatorView {
     player.on("frame", f => { refresh(); this.persist(f); });
     player.on("playstate", p => { $("#b-play").textContent = p ? "⏸" : "▶"; });
     refresh(); chips();
-    similar.on("change", () => {                                              // scenes -> timeline lane
-      const d = similar.scan, ok = d && d.scan.state === "done" && d.proposals.length, half = (d?.scan.interval_s ?? 2) / 2;
-      this.timeline.setOverlay(ok ? { label: `≈ ${d.scan.label.replace(/\s*\(.*\)/, "")}`, color: "#ffd166",
-        spans: d.proposals.map(s => [Math.round((s.t - half) * video.fps), Math.round((s.t + half) * video.fps), s.verdict, s.start === similar.selectedStart]) } : null);
+    similar.on("change", () => {                                              // places -> timeline lane
+      const d = similar.scan, ok = d && d.scan.state === "done" && d.scenes.length;
+      this.timeline.setOverlay(ok ? { label: `≈ ${d.scan.label.replace(/\s*\(.*\)/, "")}`, color: "#8fb4d4",
+        spans: d.scenes.map(s => [Math.round(s.start * video.fps), Math.round(s.end * video.fps), null, s.start === similar.selectedStart]) } : null);
       if (d && d.scan.state === "done" && this.#announced !== d.scan.id) {
         this.#announced = d.scan.id;
-        const first = d.proposals.find(s => !s.verdict);
-        if (first && !similar.selected) { similar.select(first); player.seek(Math.round(first.t * video.fps)); }          // go straight to the first suggestion
-        Toasts.show(d.proposals.length ? `Found ${d.proposals.length} proposed ${d.proposals.length === 1 ? "object" : "objects"} — check the gold box` : "Search done: nothing else like this", { kind: "ok" });
+        Toasts.show(d.scenes.length ? `Something like this may be in ${d.scenes.length} place${d.scenes.length === 1 ? "" : "s"} (${fmtSpan(d.screen_time_s)}) — see the list` : "Search done: nothing else like this", { kind: "ok" });
       }
     });
     similar.init();

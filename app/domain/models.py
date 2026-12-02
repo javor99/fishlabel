@@ -271,4 +271,4 @@ class SimilarScan:
     cursor: int = 0
     created: float = 0.0
     finished: Optional[float] = None
-    verdicts: dict = field(default_factory=dict)           # scene start (rounded s) -> "accept" | "reject"
+    verdicts: dict = field(default_factory=dict)           # legacy (old accept/reject answers); kept so stored scans still load

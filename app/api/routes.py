@@ -261,11 +261,6 @@ class SimilarBody(BaseModel):
     ref_to_s: float | None = Field(default=None, ge=0)
 
 
-class FeedbackBody(BaseModel):
-    start: float
-    verdict: str | None = None
-
-
 @router.post("/api/videos/{vid}/similar")
 def similar_start(vid: str, body: SimilarBody, c: Container = Depends(container)):
     s = c.similar_service.start(vid, body.track, body.interval_s, body.prompts, body.ref_from_s, body.ref_to_s)
@@ -285,10 +280,4 @@ def similar_results(sid: str, threshold: float | None = None, include_reference:
 @router.delete("/api/similar/{sid}")
 def similar_delete(sid: str, c: Container = Depends(container)):
     c.similar_service.delete(sid)
-    return {"ok": True}
-
-
-@router.post("/api/similar/{sid}/feedback")
-def similar_feedback(sid: str, body: FeedbackBody, c: Container = Depends(container)):
-    c.similar_service.feedback(sid, body.start, body.verdict)
     return {"ok": True}

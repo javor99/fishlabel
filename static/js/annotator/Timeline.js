@@ -51,7 +51,7 @@ export class Timeline {
   /** The track always starts after the same label column, in every mode, so the start and end of the video never move. */
   get gutter() { return GUTTER; }
   get lanes() { return this.#lanes; }
-  /** Extra lane for search results: { label, color, spans: [[startFrame, endFrame, verdict]] } or null. */
+  /** Extra lane for search results: { label, color, spans: [[startFrame, endFrame, _, selected]] } or null. */
   setOverlay(o) { this.overlay = o; this.dirty = true; if (this.expanded) this.#applyHeight(); }
   get #laneCount() { return this.#lanes.length + (this.overlay ? 1 : 0); }
   toggle() { this.setExpanded(!this.expanded); }
@@ -125,11 +125,10 @@ export class Timeline {
 
   #drawOverlayBars(y, h, W, N, x0, d) {                                           // similar-scene spans, hatched so they read as "suggested"
     const g = this.g, c = this.overlay.color;
-    for (const [a, b, verdict, selected] of this.overlay.spans) {
-      if (verdict === "reject") continue;
+    for (const [a, b, , selected] of this.overlay.spans) {
       const x = x0 + a / N * (W - x0), w = Math.max(2 * d, (b - a) / N * (W - x0));
-      g.fillStyle = selected ? c + "cc" : verdict === "accept" ? "#7cf7b0" : c + "55"; g.fillRect(x, y, w, h);
-      g.strokeStyle = selected ? "#fff" : verdict === "accept" ? "#7cf7b0" : c; g.lineWidth = (selected ? 2 : 1) * d; g.strokeRect(x + d / 2, y + d / 2, Math.max(1, w - d), h - d);
+      g.fillStyle = selected ? c + "cc" : c + "55"; g.fillRect(x, y, w, h);
+      g.strokeStyle = selected ? "#fff" : c; g.lineWidth = (selected ? 2 : 1) * d; g.strokeRect(x + d / 2, y + d / 2, Math.max(1, w - d), h - d);
     }
   }
 

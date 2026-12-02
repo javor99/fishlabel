@@ -62,30 +62,24 @@ export class BoxListPanel {
   }
 }
 
-/** "Find similar" results, written to be followed step by step:
- *  1. pick a possible match -> the video jumps there and a gold dashed box is drawn on the animal,
- *  2. decide: Add box / Add & track / Not it -> it moves on to the next suggestion. */
+/** "Find similar" results: just the places in the video where something like the tracked animal may be, as time ranges.
+ *  Click one to jump to its start. Nothing is drawn on the video and nothing has to be accepted. */
 export class SimilarPanel {
   #shell = null;
-  constructor(el, { similar, onSelect, onAdd, onReject, onUndo, canUndo = () => false }) {
-    Object.assign(this, { el, similar, onSelect, onAdd, onReject, onUndo, canUndo });
+  constructor(el, { similar, onSelect }) {
+    Object.assign(this, { el, similar, onSelect });
     similar.on("change", () => this.render());
     el.onclick = e => {
-      const btn = e.target.closest("button[data-a]");
+      const btn = e.target.closest("button[data-a]"), row = e.target.closest(".scene");
       if (btn) {
-        const a = btn.dataset.a, sel = this.similar.selected;
+        const a = btn.dataset.a;
         if (a === "clear" || a === "stop") this.similar.cancel();
         else if (a === "strict" || a === "balanced" || a === "loose") this.similar.setPreset(a);
-        else if (a === "undo") this.onUndo();
-        else if (a === "add" || a === "reject") this.decide(a === "add" ? "accept" : "reject");
+        return;
       }
+      const scene = row && this.similar.scan?.scenes.find(s => String(s.start) === row.dataset.start);
+      if (scene) { this.similar.select(scene); this.onSelect(scene); }
     };
-  }
-  /** Yes / No on the proposal on screen (buttons and the Y / N keys). Returns false when there is nothing to decide. */
-  decide(verdict) {
-    const sel = this.similar.selected; if (!sel || sel.verdict) return false;
-    if (verdict === "accept") this.onAdd(sel); else this.onReject(sel);
-    return true;
   }
   render() {
     const sm = this.similar, d = sm.scan;
@@ -98,11 +92,11 @@ export class SimilarPanel {
   #renderShell(d) {
     const sm = this.similar;
     if (!d) { this.el.innerHTML = `<h3>🔎 Find similar</h3>${sm.error ? `<div class="hint" style="color:var(--danger)">${esc(sm.error)}</div>` : `<div class="hint"><span class="spin"></span>Starting…</div>`}`; return; }
-    const sc = d.scan, head = `<h3>🔎 More like “${esc(sc.label)}” <button data-a="clear" class="ghost" title="Remove these results">Clear</button></h3>`;
+    const sc = d.scan, head = `<h3>🔎 Like “${esc(sc.label)}” <button data-a="clear" class="ghost" title="Remove these results">Clear</button></h3>`;
     if (["preparing", "running"].includes(sc.state))
       this.el.innerHTML = `${head}<div class="simbar"><i></i></div><div class="hint" id="sim-live"></div><div class="btnrow" style="margin-top:8px"><button data-a="stop">Stop</button></div>`;
     else if (sc.state === "error") this.el.innerHTML = `${head}<div class="hint" style="color:var(--danger)">${esc(sc.error || "The search failed")}</div>`;
-    else this.el.innerHTML = `${head}<div class="hint" id="sim-sum"></div><div id="sim-card"></div><div id="sim-strict"></div>`;
+    else this.el.innerHTML = `${head}<div class="hint" id="sim-sum"></div><div id="sim-strict"></div><div id="sim-list" class="simlist"></div>`;
   }
   #renderLive(d) {
     if (!d) return;
@@ -115,25 +109,18 @@ export class SimilarPanel {
       return;
     }
     if (sc.state !== "done") return;
-    const card = $("#sim-card", el); if (!card) return;
-    const all = d.proposals, n = all.length, decided = all.filter(p => p.verdict).length, added = all.filter(p => p.verdict === "accept").length;
+    const list = $("#sim-list", el); if (!list) return;
+    const n = d.scenes.length;
     $("#sim-sum", el).innerHTML = n
-      ? (decided < n ? `Proposal <b>${decided + 1} of ${n}</b> · ${added} added so far`
-        : `<b>All ${n} checked.</b> ${added} added as “${esc(sc.label)}”. You can clear this search.`)
-      : d.reference_screen_time_s > 0 ? `Nothing else like this: the only match is the track you started from (${fmtSpan(d.reference_screen_time_s)}).` : "No other matches found.";
+      ? `Something like this may be here: <b>${n} place${n === 1 ? "" : "s"}</b> (${fmtSpan(d.screen_time_s)} in total). Click one to jump to its start.`
+      : d.reference_screen_time_s > 0 ? `Nothing else like this: the only match is the track you started from (${fmtSpan(d.reference_screen_time_s)}).` : "Nothing else like this found.";
     const pr = d.presets, cur = this.similar.preset;
     $("#sim-strict", el).innerHTML = pr ? `<div class="strict"><span>How strict?</span><div class="seg">${["strict", "balanced", "loose"].map(k =>
-      `<button data-a="${k}" class="${cur === k ? "on" : ""}" title="${{ strict: "Only close lookalikes", balanced: "Recommended", loose: "Also weaker guesses (more wrong ones)" }[k]}">${{ strict: "Strict", balanced: "Balanced", loose: "Loose" }[k]} <i>${pr[k].scenes}</i></button>`).join("")}</div></div>
-      <div class="hint tiny">Strict shows only close lookalikes. Loose adds weaker guesses (more wrong ones).${d.auto_threshold || d.thresholds?.low_confidence ? " This animal doesn't stand out much from the background, so check every result." : ""}</div>` : "";
-    const sel = this.similar.selected, left = all.filter(p => !p.verdict).length, st = sel && matchStrength(sel.score, pr);
-    card.innerHTML = sel && !sel.verdict ? `<div class="tinder">
-        ${sel.best.thumb ? `<img alt="" src="data:image/jpeg;base64,${sel.best.thumb}">` : ""}
-        <div class="tq">Is the <span class="gold">gold box</span> a “${esc(sc.label)}”?</div>
-        <div class="tsub">at ${fmtClock(sel.t)} · <span class="tone ${st.tone}">${st.text}</span></div>
-        <div class="yn"><button data-a="reject" class="no" title="Not it (N)">✕ No</button><button data-a="add" class="primary yes" title="Add this box (Y)">✓ Yes</button></div>
-        <div class="hint tiny">Keys: <b>Y</b> yes · <b>N</b> no. It moves to the next one by itself.</div></div>`
-      : left === 0 && all.length ? `<div class="tinder done">✓ Done</div>` : "";
-    if (this.canUndo()) card.innerHTML += `<div class="btnrow" style="margin-top:6px"><button data-a="undo" class="ghost" title="Take back your last answer">↶ Undo last answer</button></div>`;
+      `<button data-a="${k}" class="${cur === k ? "on" : ""}" title="${{ strict: "Only close lookalikes", balanced: "Recommended", loose: "Also weaker guesses (more wrong ones)" }[k]}">${{ strict: "Strict", balanced: "Balanced", loose: "Loose" }[k]} <small>${pr[k].scenes}</small></button>`).join("")}</div>
+      <div class="hint tiny">Strict shows only close lookalikes. Loose adds weaker guesses (more wrong ones).${d.auto_threshold || d.thresholds?.low_confidence ? " This animal doesn't stand out much from the background, so check every result." : ""}</div></div>` : "";
+    const sel = this.similar.selected;
+    list.innerHTML = d.scenes.map(s => `<div class="scene ${sel && sel.start === s.start ? "sel" : ""}" data-start="${s.start}" title="Click to jump to the start">
+        <div class="sc-main"><b>${fmtClock(s.start)} – ${fmtClock(s.end)}</b><span>${fmtSpan(s.duration)} · ${matchStrength(s.score, pr).text}</span></div></div>`).join("");
   }
 }
 
