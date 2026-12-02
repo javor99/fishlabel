@@ -130,8 +130,10 @@ export class SimilarPanel {
       return `<div class="scene ${on ? "sel" : ""} ${s.verdict === "reject" ? "rej" : ""}" data-start="${s.start}" title="Click to jump here and see the suggested box">
         ${s.best.thumb ? `<img alt="" src="data:image/jpeg;base64,${s.best.thumb}">` : `<div class="noimg"></div>`}
         <div class="sc-main"><b>Possible match ${i + 1}</b><span>${fmtClock(s.start)} – ${fmtClock(s.end)} · ${fmtSpan(s.duration)}</span><span class="tone ${st.tone}">${st.text}</span></div>${verdict}</div>
-        ${on ? `<div class="scact"><div class="hint">The gold box on the video is the suggested “${esc(sc.label)}”. Is it right?</div>
-          <button data-a="add" class="primary" title="Add this box as a real label">✓ Add box</button>
+        ${on && s.verdict ? `<div class="scact"><div class="hint">${s.verdict === "accept" ? "✓ Added — this whole stretch is labelled (Ctrl+Z undoes it)." : "✕ Marked “not it”."}</div>
+          ${s.verdict === "accept" ? "" : `<button data-a="add" class="ghost">Add it after all</button>`}<button data-a="next" class="ghost">Next →</button></div>` : ""}
+        ${on && !s.verdict ? `<div class="scact"><div class="hint">The gold box on the video is the suggested “${esc(sc.label)}”. Is it right?</div>
+          <button data-a="add" class="primary" title="Label this whole stretch of video">✓ Add this match</button>
           <button data-a="track" title="Add it and let SAM follow it for up to 10 s">✦ Add &amp; track</button>
           <button data-a="reject" title="Not the same animal">✕ Not it</button>
           <button data-a="next" class="ghost">Skip →</button></div>` : ""}`;

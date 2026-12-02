@@ -116,12 +116,13 @@ export class AnnotatorView {
       new SelectionPanel($("#selsec"), { ...ctx, commands, similar, canSearch: () => assist.available, duration: video.duration }),
       this.simPanel = new SimilarPanel($("#simcard"), { similar,
         onSelect: s => { player.pause(); player.seek(sceneJumpFrame(s, video.fps)); selection.clear(); },       // jump; the gold suggested box appears on the video
-        onAdd: s => {                                                                   // keep the suggested box as a real label
-          const m = nearestMoment(s, sceneJumpFrame(s, video.fps) / video.fps), b = m.box, label = similar.scan.scan.label;
-          const box = store.create(Math.round(m.t * video.fps), { x: b[0], y: b[1], w: b[2], h: b[3] }, label);
-          selection.set(box.track); similar.mark(s, "accept");
-          Toasts.show(`Added “${label}” at ${fmtClock(m.t)}. Use “Add & track” to follow it for up to 10 s`, { kind: "ok", ms: 3200 });
-          const n = similar.advance(); if (n) player.seek(sceneJumpFrame(n, video.fps));
+        onAdd: s => {                                                                   // keep the WHOLE match as a real label: every sighting, interpolated in between
+          const label = similar.scan.scan.label, fps = video.fps;
+          const track = store.createTrack(s.moments.map(m => ({ frame: Math.round(m.t * fps), x: m.box[0], y: m.box[1], w: m.box[2], h: m.box[3] })), label);
+          if (track === null) return;
+          selection.set(track); similar.mark(s, "accept");
+          Toasts.show(`Added “${label}” for ${fmtSpan(s.duration)} (${fmtClock(s.start)} – ${fmtClock(s.end)})`, { kind: "ok", ms: 3200 });
+          const n = similar.advance(); if (n) player.seek(sceneJumpFrame(n, fps));
         },
         onTrack: s => {                                                                 // add it AND let SAM follow it
           if (assist.busy) return Toasts.show("SAM is busy — wait for the current track to finish", { kind: "info" });
