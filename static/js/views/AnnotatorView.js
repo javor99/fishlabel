@@ -98,7 +98,7 @@ export class AnnotatorView {
     const player = this.player = new Player(vidEl, { fps: video.fps, frameCount: video.frames, startFrame: video.last_frame || 0 });
     player.setSpeed(+$("#speed").value);
     const enhancer = new Enhancer(vidEl);
-    const assist = this.assist = new SamAssist({ api: this.api, store, selection, labels, videoId: video.id, fps: video.fps, getPrompt: () => $("#sam-prompt")?.value.trim() });
+    const assist = this.assist = new SamAssist({ api: this.api, store, selection, labels, videoId: video.id, fps: video.fps, getPrompt: () => assist.info?.describer?.enabled ? "" : $("#sam-prompt")?.value.trim() })   // with AI naming on, the AI always names it;
     const similar = this.similar = new SimilarSearch({ api: this.api, videoId: video.id, fps: video.fps });
     const ctx = { store, viewport, selection, labels, player, assist };
     const interaction = new InteractionController(cv, ctx);
@@ -165,9 +165,10 @@ export class AnnotatorView {
     assist.on("state", s => {
       const ai = assist.info?.describer?.enabled ? assist.info.describer.model : null;
       samBtn.disabled = !assist.available; samBtn.classList.toggle("primary", assist.enabled); samBtn.setAttribute("aria-checked", assist.enabled);
+      pr.classList.toggle("hidden", !!ai);                                   // AI names what you click: no box to type in (it is only a fallback without AI)
       pr.placeholder = ai ? "auto — AI names what you click" : "what to look for (fish, coral…)";
       $("#sam-info").innerHTML = assist.available
-        ? `<span class="pill">${esc(assist.info.model || "SAM")} · ${esc(assist.info.device || "")}</span>${ai ? `<span class="pill" title="Frames you click are sent to OpenAI to name the object. Type a word to keep frames local.">✦ AI naming · ${esc(ai)}</span>` : `<span class="pill">manual prompt</span>`}`
+        ? `<span class="pill">${esc(assist.info.model || "SAM")} · ${esc(assist.info.device || "")}</span>${ai ? `<span class="pill" title="Frames you click are sent to OpenAI to name the object.">✦ AI naming · ${esc(ai)}</span>` : `<span class="pill">manual prompt</span>`}`
         : `<div class="sam-off" title="${esc(assist.info?.detail || "SAM worker offline")}"><span class="moon">🌙</span>
              <div><b>Magic click is resting</b><small>The GPU isn't running right now, so clicks can't be outlined automatically. Drawing boxes by hand works as usual. Reload this page once the GPU is back.</small></div></div>`;
       $(".magic").classList.toggle("off", !assist.available);
