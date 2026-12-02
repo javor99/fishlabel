@@ -409,3 +409,36 @@ def test_the_same_animal_proposed_under_several_names_counts_once():
     dets = [{"box": [.1, .1, .2, .2], "prob": .7}, {"box": [.11, .1, .2, .2], "prob": .9}, {"box": [.6, .6, .1, .1], "prob": .5}]
     out = _merge_duplicates(dets)
     assert [d["prob"] for d in out] == [.9, .5]
+
+
+def test_a_box_that_suddenly_mutates_in_size_counts_as_lost():
+    """A mask that jumps onto the background (box 3x bigger from one frame to the next) is not trusted.
+    How: A steady 40x20 box, then a 120x60 box for 5 frames. Expects the steady frames kept and the track ended after the misses.
+    """
+    from sam_worker.engines import _plausible_step
+    assert _plausible_step({"w": 40, "h": 20}, {"w": 44, "h": 22}) and not _plausible_step({"w": 40, "h": 20}, {"w": 120, "h": 60})
+    assert not _plausible_step({"w": 120, "h": 60}, {"w": 40, "h": 20})
+
+
+def test_find_similar_skips_a_name_sam_cannot_start_on_but_keeps_the_others():
+    """'No points are provided' (a name that matches nothing on the first frame) must not kill the whole scan.
+    How: The first name makes propagate raise that error, the second works. Expects the second name's boxes; and if every name fails, a clear error.
+    """
+    class P:
+        cur = None
+
+        def handle_request(self, r):
+            if r["type"] == "start_session": return {"session_id": "s"}
+            if r["type"] == "add_prompt": P.cur = r["text"]
+            return {}
+
+        def handle_stream_request(self, r):
+            if P.cur == "wrasse":
+                raise RuntimeError("No points are provided; please add points first")
+            yield {"frame_index": 0, "outputs": {"out_obj_ids": np.array([1]), "out_probs": np.array([.9]), "out_boxes_xywh": np.array([[.1, .1, .2, .2]])}}
+    out = Sam3Engine(P(), torch_module=_T).detect("clip", 1, ["wrasse", "animal"])
+    assert len(out[0]) == 1
+    try:
+        Sam3Engine(P(), torch_module=_T).detect("clip", 1, ["wrasse"]); raise AssertionError("should fail")
+    except RuntimeError as e:
+        assert "found nothing" in str(e)

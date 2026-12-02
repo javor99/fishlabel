@@ -10,7 +10,7 @@ from typing import Iterator
 from .decode import decode_object, pick_object_at
 
 _END = object()
-MAX_RETRIES = 3                                 # other names tried after the first track was lost early
+MAX_RETRIES = 2                                 # other names tried after the first track was lost early
 MIN_GAIN_FRAMES = 5                             # a retry must beat the first track by this many frames to replace it
 MAX_MISSES = 5                                  # consecutive frames without the object before the track is ended
 GENERIC_NAMES = ("sea creature", "animal")     # tried after the AI's names; the click picks which animal
@@ -130,7 +130,7 @@ class Sam3Engine(Engine):
 
     def detect(self, clip_dir, n_frames, prompts):
         """One SAM session per prompt: text prompt on frame 0, then a plain propagate runs the detector on every frame."""
-        p, out = self.p, {}
+        p, out, failed = self.p, {}, []
         for name in prompts:
             with self._amp():
                 sid = p.handle_request(dict(type="start_session", resource_path=str(clip_dir)))["session_id"]
@@ -142,9 +142,15 @@ class Sam3Engine(Engine):
                     ids, boxes, probs = (_arr(o.get(k)) for k in ("out_obj_ids", "out_boxes_xywh", "out_probs"))
                     for i in range(len(ids)):
                         out.setdefault(f, []).append({"box": [float(v) for v in boxes[i]], "prob": float(probs[i]) if len(probs) > i else 1.0})
+            except RuntimeError as e:
+                if "No points" not in str(e) and "prompt" not in str(e).lower():
+                    raise
+                failed.append(name)                       # SAM found nothing for this name on the first frame: the other names still run
             finally:
                 with self._amp():
                     p.handle_request(dict(type="close_session", session_id=sid))
+        if failed and len(failed) == len(prompts):
+            raise RuntimeError(f"SAM found nothing for {', '.join(repr(n) for n in prompts)} on the first frame of a chunk")
         return {f: _merge_duplicates(d) for f, d in out.items()}
 
     def track(self, clip_dir, n_frames, x, y, width, height, prompts=None, box=None):
@@ -216,6 +222,13 @@ def _merge_duplicates(dets: list[dict], threshold: float = 0.6) -> list[dict]:
     return kept
 
 
+def _plausible_step(prev: dict, cur: dict, max_area_ratio: float = 2.5) -> bool:
+    """One frame later the same animal has about the same size. A box that suddenly grows or shrinks a lot means SAM's mask
+    latched onto the background or another animal (the box 'mutates'), so it is not trusted."""
+    a, b = max(prev["w"] * prev["h"], 1.0), max(cur["w"] * cur["h"], 1.0)
+    return 1 / max_area_ratio <= b / a <= max_area_ratio
+
+
 def _follow(stream, obj_id: int, first: dict | None, width: int, height: int, n_frames: int) -> Iterator[dict]:
     """Emit tracked frames 1..n_frames of one object; mark the last box `end` if it is lost for MAX_MISSES frames."""
     pending, misses = None, 0
@@ -224,6 +237,9 @@ def _follow(stream, obj_id: int, first: dict | None, width: int, height: int, n_
         if f <= 0 or f > n_frames:                             # frame 0 was already emitted; ignore backward pass
             continue
         d = decode_object(resp.get("outputs"), obj_id, width, height)
+        last = pending or first
+        if d is not None and last and not _plausible_step(last, d):
+            d = None                                           # the mask jumped onto something else: count it as lost
         if d is None:
             misses += 1
             if misses >= MAX_MISSES:

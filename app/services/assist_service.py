@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import itertools
 import threading
 import time
 from dataclasses import asdict
@@ -102,15 +103,20 @@ class AssistService:
                                    "Type another word in the Magic click box or draw the box by hand.")
             if self.activity:
                 self.activity.record("sam_track", v.id, v.name, {"prompt": prompts[0] if prompts else "", "described": described, "frame": frame})
-            while first is not None:                               # one pass per track; a restart means "a longer one was found"
-                restart: list[TrackRestart] = []
-                smoother = TrackSmoother(v.fps, self.smoothing)                   # no sudden jumps ever reach the user
-                for tb in smoother.smooth(self._bounded(first, self._until_restart(stream, restart), max_frames + 1, frame)):
-                    yield asdict(tb)
-                if not restart:
-                    break
-                yield {"restart": True, "prompt": restart[0].prompt}
-                first = next(stream, None)
+            # boxes are smoothed one by one (so search notes and restarts can pass through in order); a restart means
+            # "a longer track was found with another name: forget the boxes so far"
+            smoother, n, items = TrackSmoother(v.fps, self.smoothing), 0, itertools.chain([first], stream)
+            for item in items:
+                if isinstance(item, TrackNote):
+                    yield {"stage": "finding", "detail": item.text}
+                elif isinstance(item, TrackRestart):
+                    yield {"restart": True, "prompt": item.prompt}
+                    smoother, n = TrackSmoother(v.fps, self.smoothing), 0
+                else:
+                    if n >= max_frames + 1 or (n > 0 and item.frame <= frame):
+                        break
+                    n += 1
+                    yield asdict(smoother.update(item))
         except DomainError as e:
             yield {"error": str(e), "kind": next((k for t, k in _KINDS.items() if isinstance(e, t)), "error")}
         finally:
@@ -136,23 +142,3 @@ class AssistService:
                 quiet = time.monotonic()
                 yield {"ping": 1}
             time.sleep(0.25)
-
-    @staticmethod
-    def _until_restart(stream, seen: list):
-        """Boxes up to the tracker's restart marker (which is recorded in `seen`), so the next track starts clean."""
-        for item in stream:
-            if isinstance(item, TrackRestart):
-                seen.append(item)
-                return
-            if not isinstance(item, TrackNote):               # search notes after the first box are not boxes
-                yield item
-
-    @staticmethod
-    def _bounded(first: TrackedBox, rest: Iterator[TrackedBox], limit: int, start: int):
-        n = 1
-        yield first
-        for tb in rest:
-            if n >= limit or tb.frame <= start:
-                break
-            n += 1
-            yield tb
