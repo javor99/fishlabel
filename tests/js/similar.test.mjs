@@ -114,3 +114,11 @@ test("selecting a scene exposes its box for the video overlay; advance() moves t
   assert.equal(s.preset, "balanced");                                                  // threshold .7 equals the balanced preset
   await s.mark(scenes[0], "accept"); assert.equal(scenes[0].verdict, "accept");        // mark() sets, it never toggles off
 });
+
+// What: Picking a possible match jumps to its FIRST sighting, not the best-scoring moment (which can be near the end).
+// How: A scene with sightings at 4 s, 6 s (best) and 8 s at 10 fps jumps to frame 40; a scene without moments falls back to its start.
+test("a possible match jumps to where the animal first appears", async () => {
+  const { sceneJumpFrame } = await import("../../static/js/annotator/similarHelpers.js");
+  assert.equal(sceneJumpFrame({ start: 3.5, moments: [{ t: 6 }, { t: 4 }, { t: 8 }] }, 10), 40);
+  assert.equal(sceneJumpFrame({ start: 3.5 }, 10), 35);
+});

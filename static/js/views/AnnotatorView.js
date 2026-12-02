@@ -19,7 +19,7 @@ import { SamAssist } from "../annotator/SamAssist.js";
 import { Enhancer } from "../annotator/Enhancer.js";
 import { LabelPanel, SelectionPanel, BoxListPanel, LabelEditor, SimilarPanel } from "../annotator/panels.js";
 import { SimilarSearch } from "../annotator/SimilarSearch.js";
-import { nearestMoment } from "../annotator/similarHelpers.js";
+import { nearestMoment, sceneJumpFrame } from "../annotator/similarHelpers.js";
 
 const SHORTCUTS = [
   ["Space", "Play / pause"], ["← →", "Step one frame (Shift = 10)"], ["Home / End", "First / last frame"],
@@ -115,21 +115,21 @@ export class AnnotatorView {
       new LabelPanel($("#labs"), { ...ctx, commands, onEdit: () => editor.open() }),
       new SelectionPanel($("#selsec"), { ...ctx, commands, similar, canSearch: () => assist.available, duration: video.duration }),
       this.simPanel = new SimilarPanel($("#simcard"), { similar,
-        onSelect: s => { player.pause(); player.seek(s.frame); selection.clear(); },       // jump; the gold suggested box appears on the video
+        onSelect: s => { player.pause(); player.seek(sceneJumpFrame(s, video.fps)); selection.clear(); },       // jump; the gold suggested box appears on the video
         onAdd: s => {                                                                   // keep the suggested box as a real label
-          const m = nearestMoment(s, s.best.t), b = m.box, label = similar.scan.scan.label;
+          const m = nearestMoment(s, sceneJumpFrame(s, video.fps) / video.fps), b = m.box, label = similar.scan.scan.label;
           const box = store.create(Math.round(m.t * video.fps), { x: b[0], y: b[1], w: b[2], h: b[3] }, label);
           selection.set(box.track); similar.mark(s, "accept");
           Toasts.show(`Added “${label}” at ${fmtClock(m.t)}. Use “Add & track” to follow it for up to 10 s`, { kind: "ok", ms: 3200 });
-          const n = similar.advance(); if (n) player.seek(n.frame);
+          const n = similar.advance(); if (n) player.seek(sceneJumpFrame(n, video.fps));
         },
         onTrack: s => {                                                                 // add it AND let SAM follow it
           if (assist.busy) return Toasts.show("SAM is busy — wait for the current track to finish", { kind: "info" });
-          const b = s.best.box, name = (similar.scan.scan.label || "").toLowerCase().replace(/\s*\(.*\)/, "").trim();
-          similar.mark(s, "accept"); player.seek(s.frame);
-          assist.requestAt(s.frame, { x: b[0] + b[2] / 2, y: b[1] + b[3] / 2 }, { prompt: name || "sea creature", label: similar.scan.scan.label });
+          const f0 = sceneJumpFrame(s, video.fps), b = nearestMoment(s, f0 / video.fps).box, name = (similar.scan.scan.label || "").toLowerCase().replace(/\s*\(.*\)/, "").trim();
+          similar.mark(s, "accept"); player.seek(f0);
+          assist.requestAt(f0, { x: b[0] + b[2] / 2, y: b[1] + b[3] / 2 }, { prompt: name || "sea creature", label: similar.scan.scan.label });
         },
-        onReject: s => { similar.mark(s, "reject"); const n = similar.advance(); if (n) player.seek(n.frame); } }),
+        onReject: s => { similar.mark(s, "reject"); const n = similar.advance(); if (n) player.seek(sceneJumpFrame(n, video.fps)); } }),
       new BoxListPanel($("#blist"), ctx),
     ];
     const chips = () => {
@@ -152,7 +152,7 @@ export class AnnotatorView {
       if (d && d.scan.state === "done" && this.#announced !== d.scan.id) {
         this.#announced = d.scan.id;
         const first = d.scenes.find(s => !s.verdict);
-        if (first && !similar.selected) { similar.select(first); player.seek(first.frame); }          // go straight to the first suggestion
+        if (first && !similar.selected) { similar.select(first); player.seek(sceneJumpFrame(first, video.fps)); }          // go straight to the first suggestion
         Toasts.show(d.scenes.length ? `Found ${d.scenes.length} possible match${d.scenes.length === 1 ? "" : "es"} (${fmtSpan(d.screen_time_s)} on screen) — check the gold box` : "Search done: nothing else like this", { kind: "ok" });
       }
     });
