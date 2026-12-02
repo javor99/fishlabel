@@ -442,3 +442,21 @@ def test_find_similar_skips_a_name_sam_cannot_start_on_but_keeps_the_others():
         Sam3Engine(P(), torch_module=_T).detect("clip", 1, ["wrasse"]); raise AssertionError("should fail")
     except RuntimeError as e:
         assert "found nothing" in str(e)
+
+
+def test_in_a_flock_the_track_continues_with_the_nearest_smaller_fish_not_a_giant_merged_box():
+    """When the tracked object's box suddenly merges into a big one, the track continues with the closest, smaller fish.
+    How: Frame 1 the tracked id 1 is a normal 40x20 box; frame 2 id 1 becomes a 150x80 blob while id 2 (44x22, nearby) and id 3 (40x20, far away) exist.
+    Expects frame 2 to follow id 2 (near and small), never the blob or the far fish, and the track to stay alive.
+    """
+    def out(objs):
+        ids = np.array([o[0] for o in objs]); b = np.array([[o[1] / 200, o[2] / 100, o[3] / 200, o[4] / 100] for o in objs])
+        return {"out_obj_ids": ids, "out_boxes_xywh": b, "out_probs": np.ones(len(ids))}
+    first = {"x": 60.0, "y": 40.0, "w": 40.0, "h": 20.0}
+    stream = [{"frame_index": 0, "outputs": out([(1, 60, 40, 40, 20)])},
+              {"frame_index": 1, "outputs": out([(1, 62, 41, 40, 20)])},
+              {"frame_index": 2, "outputs": out([(1, 20, 10, 150, 80), (2, 66, 42, 44, 22), (3, 150, 80, 40, 20)])},
+              {"frame_index": 3, "outputs": out([(2, 70, 43, 44, 22)])}]
+    got = list(_follow(iter(stream), 1, first, 200, 100, 10))
+    assert [g["frame"] for g in got] == [1, 2, 3]
+    assert abs(got[1]["x"] - 66) < 1 and abs(got[1]["w"] - 44) < 1 and abs(got[2]["x"] - 70) < 1    # id 2 was adopted and followed

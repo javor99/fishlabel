@@ -229,6 +229,31 @@ def _plausible_step(prev: dict, cur: dict, max_area_ratio: float = 2.5) -> bool:
     return 1 / max_area_ratio <= b / a <= max_area_ratio
 
 
+def _reacquire(outputs, last: dict, width: int, height: int, skip: int | None = None, max_jump: float = 1.5):
+    """Among every object SAM sees on this frame, the one to continue the track with: close to the previous box (within
+    `max_jump` box sizes), about the same size, and, between equals, the SMALLER one (a flock merges fish into big boxes).
+    Returns (obj_id, box dict) or None."""
+    if not outputs:
+        return None
+    from .decode import _np
+    ref = max(last["w"], last["h"], 1.0)
+    cx, cy, area = last["x"] + last["w"] / 2, last["y"] + last["h"] / 2, max(last["w"] * last["h"], 1.0)
+    best = None
+    for oid in _np(outputs.get("out_obj_ids")).astype(int).ravel():
+        if int(oid) == skip:
+            continue
+        d = decode_object(outputs, int(oid), width, height)
+        if not d or not _plausible_step(last, d):
+            continue
+        dist = ((d["x"] + d["w"] / 2 - cx) ** 2 + (d["y"] + d["h"] / 2 - cy) ** 2) ** 0.5 / ref
+        if dist > max_jump:
+            continue
+        key = dist + 0.3 * max(0.0, d["w"] * d["h"] / area - 1)      # nearest first; bigger-than-before is penalised
+        if best is None or key < best[0]:
+            best = (key, int(oid), d)
+    return (best[1], best[2]) if best else None
+
+
 def _follow(stream, obj_id: int, first: dict | None, width: int, height: int, n_frames: int) -> Iterator[dict]:
     """Emit tracked frames 1..n_frames of one object; mark the last box `end` if it is lost for MAX_MISSES frames."""
     pending, misses = None, 0
@@ -238,8 +263,14 @@ def _follow(stream, obj_id: int, first: dict | None, width: int, height: int, n_
             continue
         d = decode_object(resp.get("outputs"), obj_id, width, height)
         last = pending or first
-        if d is not None and last and not _plausible_step(last, d):
-            d = None                                           # the mask jumped onto something else: count it as lost
+        if last and (d is None or not _plausible_step(last, d)):
+            # lost, or the mask jumped / merged onto something else (a flock): re-acquire the fish that is closest to
+            # where this one was a frame ago, preferring the smaller box, instead of giving up or following a giant one
+            alt = _reacquire(resp.get("outputs"), last, width, height, skip=obj_id)
+            if alt:
+                obj_id, d = alt
+            elif d is not None:
+                d = None                                       # implausible and nothing better: count it as lost
         if d is None:
             misses += 1
             if misses >= MAX_MISSES:
