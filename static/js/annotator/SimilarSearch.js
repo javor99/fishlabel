@@ -69,10 +69,12 @@ export class SimilarSearch extends Emitter {
   }
 
   async mark(scene, verdict) { await this.verdict(scene, verdict, false); }
+  /** Records the answer on screen at once (so the next proposal can follow immediately) and saves it in the background. */
   async verdict(scene, verdict, toggle = true) {
-    const v = toggle && scene.verdict === verdict ? null : verdict;
-    await this.api.similarFeedback(this.scan.scan.id, scene.start, v);
+    const v = toggle && scene.verdict === verdict ? null : verdict, before = scene.verdict;
     scene.verdict = v; this.emit("change");
+    try { await this.api.similarFeedback(this.scan.scan.id, scene.start, v); }
+    catch (e) { scene.verdict = before; this.error = e.message; this.emit("change"); }
   }
   async cancel() { if (this.scan) { await this.api.similarDelete(this.scan.scan.id); this.scan = null; this.threshold = null; this.emit("change"); } }
   dispose() { this.dead = true; clearTimeout(this.#timer); }

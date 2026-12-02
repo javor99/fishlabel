@@ -197,3 +197,19 @@ def test_sam_detect_runs_one_session_per_prompt_and_returns_normalised_boxes():
     assert out[0][0] == {"box": [.1, .1, .2, .2], "prob": .9}
     assert [x for x in log if x[0] == "add_prompt"] == [("add_prompt", "sea creature"), ("add_prompt", "fish")]
     assert [x[0] for x in log].count("close_session") == 2
+
+
+def test_references_that_do_not_look_like_the_others_are_dropped_from_the_prototype():
+    """A track that drifted onto the background must not teach the search what to look for.
+    How: Eight crops of 'the animal' (similar vectors) plus two unrelated ones. Expects the two to be dropped; with only a few references nothing is dropped.
+    """
+    from sam_worker.similar import trim_references
+    rng = np.random.default_rng(0)
+    base = normalize(rng.normal(size=(1, 16)))[0]
+    good = normalize(base + 0.05 * rng.normal(size=(8, 16)))
+    bad = normalize(rng.normal(size=(2, 16)))
+    emb = {"dino": np.vstack([good, bad]), "bio": np.vstack([good, bad])}
+    kept, dropped = trim_references(emb)
+    assert dropped == 2 and len(kept["dino"]) == 8
+    small = {"dino": good[:4], "bio": good[:4]}
+    assert trim_references(small)[1] == 0

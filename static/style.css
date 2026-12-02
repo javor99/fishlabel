@@ -374,3 +374,10 @@ table.team .acts{text-align:right;white-space:nowrap}table.team .acts button{pad
 .dlgbtns button:disabled{opacity:.45;cursor:not-allowed}
 @media(max-width:1330px){.ctl .time{display:none}.ctl{gap:4px}}   /* narrow windows: drop the text readout (the frame box and the video's own timestamp remain) so the bar still fits on one row */
 @media(max-width:1200px){.ctl #b-m10,.ctl #b-p10{display:none}}   /* very narrow: Shift+←/→ does the same */
+/* Find similar, one proposal at a time (yes / no, then it moves on by itself) */
+.tinder{display:flex;flex-direction:column;align-items:center;gap:6px;margin-top:10px;padding:12px;border-radius:14px;border:1px solid rgba(255,209,102,.35);background:rgba(255,209,102,.06);text-align:center}
+.tinder img{max-width:100%;max-height:120px;border-radius:10px}
+.tinder .tq{font-size:15px;font-weight:600}.tinder .tsub{font-size:12px;color:var(--dim)}
+.tinder .yn{display:flex;gap:10px;width:100%;margin-top:4px}.tinder .yn button{flex:1;padding:12px 0;font-size:15px;font-weight:600}
+.tinder .yn .no{border-color:rgba(255,107,107,.5)}
+.tinder.done{font-size:16px;font-weight:600;color:var(--lime)}

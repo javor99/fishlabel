@@ -67,23 +67,25 @@ export class BoxListPanel {
  *  2. decide: Add box / Add & track / Not it -> it moves on to the next suggestion. */
 export class SimilarPanel {
   #shell = null;
-  constructor(el, { similar, onSelect, onAdd, onReject }) {
-    Object.assign(this, { el, similar, onSelect, onAdd, onReject });
+  constructor(el, { similar, onSelect, onAdd, onReject, onUndo, canUndo = () => false }) {
+    Object.assign(this, { el, similar, onSelect, onAdd, onReject, onUndo, canUndo });
     similar.on("change", () => this.render());
     el.onclick = e => {
-      const btn = e.target.closest("button[data-a]"), card = e.target.closest(".scene");
-      const scene = card && this.similar.items.find(s => String(s.start) === card.dataset.start);
+      const btn = e.target.closest("button[data-a]");
       if (btn) {
         const a = btn.dataset.a, sel = this.similar.selected;
         if (a === "clear" || a === "stop") this.similar.cancel();
         else if (a === "strict" || a === "balanced" || a === "loose") this.similar.setPreset(a);
-        else if (a === "next") { const n = this.similar.advance(); if (n) this.onSelect(n); }
-        else if (sel && a === "add") this.onAdd(sel);
-        else if (sel && a === "reject") this.onReject(sel);
-        return;
+        else if (a === "undo") this.onUndo();
+        else if (a === "add" || a === "reject") this.decide(a === "add" ? "accept" : "reject");
       }
-      if (scene) { this.similar.select(scene); this.onSelect(scene); }
     };
+  }
+  /** Yes / No on the proposal on screen (buttons and the Y / N keys). Returns false when there is nothing to decide. */
+  decide(verdict) {
+    const sel = this.similar.selected; if (!sel || sel.verdict) return false;
+    if (verdict === "accept") this.onAdd(sel); else this.onReject(sel);
+    return true;
   }
   render() {
     const sm = this.similar, d = sm.scan;
@@ -100,7 +102,7 @@ export class SimilarPanel {
     if (["preparing", "running"].includes(sc.state))
       this.el.innerHTML = `${head}<div class="simbar"><i></i></div><div class="hint" id="sim-live"></div><div class="btnrow" style="margin-top:8px"><button data-a="stop">Stop</button></div>`;
     else if (sc.state === "error") this.el.innerHTML = `${head}<div class="hint" style="color:var(--danger)">${esc(sc.error || "The search failed")}</div>`;
-    else this.el.innerHTML = `${head}<div class="hint" id="sim-sum"></div><div id="sim-strict"></div><div id="sim-list" class="simlist"></div>`;
+    else this.el.innerHTML = `${head}<div class="hint" id="sim-sum"></div><div id="sim-card"></div><div id="sim-strict"></div>`;
   }
   #renderLive(d) {
     if (!d) return;
@@ -113,30 +115,25 @@ export class SimilarPanel {
       return;
     }
     if (sc.state !== "done") return;
-    const list = $("#sim-list", el); if (!list) return;
-    const all = d.proposals, n = all.length, left = all.filter(p => !p.verdict).length, added = all.filter(p => p.verdict === "accept").length;
+    const card = $("#sim-card", el); if (!card) return;
+    const all = d.proposals, n = all.length, decided = all.filter(p => p.verdict).length, added = all.filter(p => p.verdict === "accept").length;
     $("#sim-sum", el).innerHTML = n
-      ? (left ? `<b>${n} proposed ${n === 1 ? "object" : "objects"}</b> like “${esc(sc.label)}”. Go through them one by one: <b>click one</b> to jump to it, the suggested box is drawn in <span class="gold">gold</span>. <b>${left} left</b>${added ? `, ${added} added` : ""}.`
+      ? (decided < n ? `Proposal <b>${decided + 1} of ${n}</b> · ${added} added so far`
         : `<b>All ${n} checked.</b> ${added} added as “${esc(sc.label)}”. You can clear this search.`)
       : d.reference_screen_time_s > 0 ? `Nothing else like this: the only match is the track you started from (${fmtSpan(d.reference_screen_time_s)}).` : "No other matches found.";
     const pr = d.presets, cur = this.similar.preset;
     $("#sim-strict", el).innerHTML = pr ? `<div class="strict"><span>How strict?</span><div class="seg">${["strict", "balanced", "loose"].map(k =>
       `<button data-a="${k}" class="${cur === k ? "on" : ""}" title="${{ strict: "Only close lookalikes", balanced: "Recommended", loose: "Also weaker guesses (more wrong ones)" }[k]}">${{ strict: "Strict", balanced: "Balanced", loose: "Loose" }[k]} <i>${pr[k].scenes}</i></button>`).join("")}</div></div>
       <div class="hint tiny">Strict shows only close lookalikes. Loose adds weaker guesses (more wrong ones).${d.auto_threshold || d.thresholds?.low_confidence ? " This animal doesn't stand out much from the background, so check every result." : ""}</div>` : "";
-    const sel = this.similar.selected;
-    list.innerHTML = d.proposals.map((s, i) => {
-      const st = matchStrength(s.score, pr), on = sel && sel.start === s.start;
-      const verdict = s.verdict === "accept" ? `<span class="vd ok">✓ Added</span>` : s.verdict === "reject" ? `<span class="vd no">✕ Not it</span>` : "";
-      return `<div class="scene ${on ? "sel" : ""} ${s.verdict === "reject" ? "rej" : ""}" data-start="${s.start}" title="Click to jump here and see the suggested box">
-        ${s.best.thumb ? `<img alt="" src="data:image/jpeg;base64,${s.best.thumb}">` : `<div class="noimg"></div>`}
-        <div class="sc-main"><b>Proposal ${i + 1}</b><span>at ${fmtClock(s.t)}</span><span class="tone ${st.tone}">${st.text}</span></div>${verdict}</div>
-        ${on && s.verdict ? `<div class="scact"><div class="hint">${s.verdict === "accept" ? "✓ Added (Ctrl+Z undoes it)." : "✕ Marked “not it”."}</div>
-          ${s.verdict === "accept" ? "" : `<button data-a="add" class="ghost">Add it after all</button>`}<button data-a="next" class="ghost">Next →</button></div>` : ""}
-        ${on && !s.verdict ? `<div class="scact"><div class="hint">The gold box on the video is the suggested “${esc(sc.label)}”. Is it right?</div>
-          <button data-a="add" class="primary" title="Add this box as a real label">✓ Yes, add it</button>
-          <button data-a="reject" title="Not the same animal">✕ Not it</button>
-          <button data-a="next" class="ghost">Skip →</button></div>` : ""}`;
-    }).join("");
+    const sel = this.similar.selected, left = all.filter(p => !p.verdict).length, st = sel && matchStrength(sel.score, pr);
+    card.innerHTML = sel && !sel.verdict ? `<div class="tinder">
+        ${sel.best.thumb ? `<img alt="" src="data:image/jpeg;base64,${sel.best.thumb}">` : ""}
+        <div class="tq">Is the <span class="gold">gold box</span> a “${esc(sc.label)}”?</div>
+        <div class="tsub">at ${fmtClock(sel.t)} · <span class="tone ${st.tone}">${st.text}</span></div>
+        <div class="yn"><button data-a="reject" class="no" title="Not it (N)">✕ No</button><button data-a="add" class="primary yes" title="Add this box (Y)">✓ Yes</button></div>
+        <div class="hint tiny">Keys: <b>Y</b> yes · <b>N</b> no. It moves to the next one by itself.</div></div>`
+      : left === 0 && all.length ? `<div class="tinder done">✓ Done</div>` : "";
+    if (this.canUndo()) card.innerHTML += `<div class="btnrow" style="margin-top:6px"><button data-a="undo" class="ghost" title="Take back your last answer">↶ Undo last answer</button></div>`;
   }
 }
 

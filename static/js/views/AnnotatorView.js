@@ -105,25 +105,32 @@ export class AnnotatorView {
     this.stage = new StageRenderer({ canvas: cv, video: vidEl, interaction, similar, ...ctx });
     this.timeline = new Timeline(tl, { store, player, tip: $("#tltip"), labels });
     this.saver = new AutoSaver({ api: this.api, videoId: video.id, store, onStatus: (t, bad) => this.#status(t, bad), onLost: e => this.lock?.lost(e.holder) });
-    this.keys = new KeyboardController({ commands, player, store, interaction, labels, onHelp: () => this.#help(), onLanes: () => this.toggleLanes?.(),
+    this.keys = new KeyboardController({ commands, player, store, interaction, labels, onHelp: () => this.#help(), onLanes: () => this.toggleLanes?.(), onDecide: v => this.simPanel?.decide(v),
       isBlocked: () => !this.modal.classList.contains("hidden") });
     this.persist = debounce(f => this.api.saveProgress(video.id, f).catch(() => {}), 1200);
 
+    const decisions = [];                                                          // this session's find-similar answers (for Undo)
+    const nextProposal = () => { const n = this.similar.advance(); if (n) this.player.seek(Math.round(n.t * video.fps)); else Toasts.show("All proposals checked", { kind: "ok" }); };
     const editor = new LabelEditor(this.modal, { api: this.api, labels, store, player });
     const panels = [
       new LabelPanel($("#labs"), { ...ctx, commands, onEdit: () => editor.open() }),
       new SelectionPanel($("#selsec"), { ...ctx, commands, similar, canSearch: () => assist.available, duration: video.duration }),
       this.simPanel = new SimilarPanel($("#simcard"), { similar,
         onSelect: s => { player.pause(); player.seek(Math.round(s.t * video.fps)); selection.clear(); },       // jump; the gold suggested box appears on the video
-        onAdd: s => {                                                                   // one proposed object = one real box
-          const label = similar.scan.scan.label, fps = video.fps, b = s.box;
-          const box = store.create(Math.round(s.t * fps), { x: b[0], y: b[1], w: b[2], h: b[3] }, label);
+        canUndo: () => decisions.length > 0,
+        onAdd: s => {                                                                   // one proposed object = one real box, then straight on to the next
+          if (store.readOnly) return Toasts.show("This video is read-only right now (someone else is editing it)", { kind: "info" });
+          const label = similar.scan.scan.label, b = s.box;
+          const box = store.create(Math.round(s.t * video.fps), { x: b[0], y: b[1], w: b[2], h: b[3] }, label);
           if (!box) return;
-          selection.set(box.track); similar.mark(s, "accept");
-          const n = similar.advance(); if (n) player.seek(Math.round(n.t * fps));
-          else Toasts.show("All proposals checked", { kind: "ok" });
+          decisions.push({ s, box }); selection.set(box.track); similar.mark(s, "accept"); nextProposal();
         },
-        onReject: s => { similar.mark(s, "reject"); const n = similar.advance(); if (n) player.seek(Math.round(n.t * video.fps)); else Toasts.show("All proposals checked", { kind: "ok" }); } }),
+        onReject: s => { decisions.push({ s }); similar.mark(s, "reject"); nextProposal(); },
+        onUndo: () => {                                                                 // take back the last answer and show that proposal again
+          const d = decisions.pop(); if (!d) return;
+          if (d.box) store.remove(d.box);
+          similar.mark(d.s, null); similar.select(d.s); player.pause(); player.seek(Math.round(d.s.t * video.fps));
+        } }),
       new BoxListPanel($("#blist"), ctx),
     ];
     const chips = () => {

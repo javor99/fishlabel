@@ -77,6 +77,21 @@ def loo_scores(ref_emb: dict) -> np.ndarray:
     return np.array(out)
 
 
+def trim_references(ref_emb: dict, min_keep: int = 3) -> tuple[dict, int]:
+    """Drop reference crops that do not look like the others (a track that drifted onto the background, a blurred frame):
+    a prototype averaged with those matches seabed and 'hard to see' things instead of the animal. Crops whose leave-one-out
+    score is far below the typical one go, but at least half (and `min_keep`) stay. Returns (embeddings, how many dropped)."""
+    n = len(next(iter(ref_emb.values())))
+    if n < 2 * min_keep:
+        return ref_emb, 0
+    loo = loo_scores(ref_emb)
+    med = float(np.median(loo)); mad = float(np.median(np.abs(loo - med)))
+    keep = [i for i in range(n) if loo[i] >= med - 2.5 * max(mad, 0.02)]
+    if len(keep) < max(min_keep, (n + 1) // 2):
+        keep = sorted(np.argsort(-loo)[:max(min_keep, (n + 1) // 2)].tolist())
+    return {m: e[keep] for m, e in ref_emb.items()}, n - len(keep)
+
+
 def crop(img, box, margin=MARGIN):
     x, y, w, h = box
     mx, my = w * margin, h * margin
@@ -217,8 +232,9 @@ class ScanRunner:
             with self.gpu:
                 ref_emb = self.emb.embed(refs)
                 neg_emb = self.emb.embed(self._negative_patches(refs))
+            ref_emb, dropped = trim_references(ref_emb)           # references that do not look like the rest are ignored
             protos = prototypes(ref_emb)
-            self.thresholds = calibrate(loo_scores(ref_emb) if len(refs) >= 3 else [], score(neg_emb, protos))
+            self.thresholds = calibrate(loo_scores(ref_emb) if len(next(iter(ref_emb.values()))) >= 3 else [], score(neg_emb, protos))
             self.protos = protos
 
             end = p.end_s or p.duration
