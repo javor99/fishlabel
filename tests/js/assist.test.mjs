@@ -158,3 +158,15 @@ test("a restart replaces the short track with the longer one and relabels it", a
   assert.equal(store.boxes.length, 5); assert.deepEqual([...new Set(store.boxes.map(b => b.label))], ["European lobster"]);
   assert.equal(new Set(store.boxes.map(b => b.track)).size, 1);
 });
+
+// What: When the AI says the track slid onto another creature, the rest of the track is dropped and the message says so.
+// How: 6 boxes (frames 3-8) then a cut_after at frame 5. Expects only frames 3-5 left, the last one marked as the end, and a message naming the cut.
+test("a cut from the AI trims the track after that frame", async () => {
+  const store = new AnnotationStore([], { fps: 10, frameCount: 100 }), selection = new Selection(), cat = new LabelCatalog([{ name: "Shark", color: "#f00" }]);
+  const api = { assistStatus: async () => ({ available: true, max_seconds: 10 }), assistPrepare: async () => ({ state: "ready", pct: 1 }), assistPrepareStatus: async () => ({ state: "ready", pct: 1 }),
+    assistTrack: async function* () { for (let f = 3; f < 9; f++) yield { frame: f, x: 1, y: 1, w: 5, h: 5 }; yield { cut_after: 5, reason: "moved onto a different creature" }; }, saveLabels: async l => l };
+  const a = new SamAssist({ api, store, selection, labels: cat, videoId: "v", fps: 10 }); let last;
+  a.on("state", s => last = s); await a.init(); await a.requestAt(3, { x: 3, y: 3 });
+  assert.deepEqual(store.boxes.map(b => b.frame).sort((x, y) => x - y), [3, 4, 5]); assert.ok(store.boxes.find(b => b.frame === 5).end);
+  assert.match(last.message, /different creature/);
+});

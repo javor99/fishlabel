@@ -412,12 +412,12 @@ def test_the_same_animal_proposed_under_several_names_counts_once():
 
 
 def test_a_box_that_suddenly_mutates_in_size_counts_as_lost():
-    """A mask that jumps onto the background (box 3x bigger from one frame to the next) is not trusted.
+    """A mask that jumps onto the background (box more than 4x bigger from one frame to the next) is not trusted.
     How: A steady 40x20 box, then a 120x60 box for 5 frames. Expects the steady frames kept and the track ended after the misses.
     """
     from sam_worker.engines import _plausible_step
-    assert _plausible_step({"w": 40, "h": 20}, {"w": 44, "h": 22}) and not _plausible_step({"w": 40, "h": 20}, {"w": 120, "h": 60})
-    assert not _plausible_step({"w": 120, "h": 60}, {"w": 40, "h": 20})
+    assert _plausible_step({"w": 40, "h": 20}, {"w": 44, "h": 22}) and not _plausible_step({"w": 40, "h": 20}, {"w": 150, "h": 80})
+    assert not _plausible_step({"w": 150, "h": 80}, {"w": 40, "h": 20})
 
 
 def test_find_similar_skips_a_name_sam_cannot_start_on_but_keeps_the_others():

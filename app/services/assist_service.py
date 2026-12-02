@@ -3,6 +3,7 @@ from __future__ import annotations
 import itertools
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
 from typing import Iterator
 
@@ -105,24 +106,61 @@ class AssistService:
                 self.activity.record("sam_track", v.id, v.name, {"prompt": prompts[0] if prompts else "", "described": described, "frame": frame})
             # boxes are smoothed one by one (so search notes and restarts can pass through in order); a restart means
             # "a longer track was found with another name: forget the boxes so far"
-            smoother, n, items = TrackSmoother(v.fps, self.smoothing), 0, itertools.chain([first], stream)
+            smoother, n, items, shown = TrackSmoother(v.fps, self.smoothing), 0, itertools.chain([first], stream), []
             for item in items:
                 if isinstance(item, TrackNote):
                     yield {"stage": "finding", "detail": item.text}
                 elif isinstance(item, TrackRestart):
                     yield {"restart": True, "prompt": item.prompt}
-                    smoother, n = TrackSmoother(v.fps, self.smoothing), 0
+                    smoother, n, shown = TrackSmoother(v.fps, self.smoothing), 0, []
                 else:
                     if n >= max_frames + 1 or (n > 0 and item.frame <= frame):
                         break
                     n += 1
-                    yield asdict(smoother.update(item))
+                    shown.append(smoother.update(item))
+                    yield asdict(shown[-1])
+            yield from self._audit(v, shown)
         except DomainError as e:
             yield {"error": str(e), "kind": next((k for t, k in _KINDS.items() if isinstance(e, t)), "error")}
         finally:
             close = getattr(stream, "close", None)
             if close:
                 close()
+
+    def _audit(self, v, boxes: list[TrackedBox], every_s: float = 1.5, max_checks: int = 8) -> Iterator[dict]:
+        """The AI looks at the track once it is done: does it still follow the SAME kind of creature the whole way? SAM can
+        slide from one animal onto another (an octopus among fish). Samples crops along the track and compares each with
+        the first; if a sample (and the next one, when there is one) shows a different creature, the track is cut just
+        before it: {"cut_after": frame}."""
+        same = getattr(self.describer, "same_creature", None)
+        if not boxes or len(boxes) < 3 or not self.describer.available or same is None:
+            return
+        step = max(1, round(every_s * v.fps))
+        picks = boxes[step::step][:max_checks]
+        if not picks:
+            return
+        yield {"stage": "checking", "detail": "Checking the track stays on the same creature…"}
+        path = self.videos.media_path(v.id, "video")
+
+        def crop(tb):
+            return self.processor.extract_crop_jpeg(path, (tb.frame + 0.5) / v.fps, (tb.x, tb.y, tb.w, tb.h))
+
+        def verdict(tb):
+            try:
+                return same(ref, crop(tb))
+            except Exception:  # noqa: BLE001 - an AI hiccup must never break a track that SAM produced
+                return None
+        try:
+            ref = crop(boxes[0])
+        except Exception:  # noqa: BLE001
+            return
+        with ThreadPoolExecutor(4) as pool:
+            res = list(pool.map(verdict, picks))
+        for i, r in enumerate(res):
+            if r is False and (i + 1 >= len(res) or res[i + 1] is not True):
+                good = picks[i - 1].frame if i else boxes[0].frame
+                yield {"cut_after": good, "reason": "it moved onto a different creature"}
+                return
 
     def _await_prepared(self, video_id: str) -> Iterator[dict]:
         last, quiet = None, time.monotonic()

@@ -291,3 +291,32 @@ def test_scan_proposals_are_broad_but_keep_the_species_name():
     from app.services.similar_service import broad_prompts
     assert broad_prompts("Spiny lobster") == ["spiny lobster", "sea creature", "animal"]
     assert broad_prompts("Fish (unidentified)") == ["sea creature", "animal"]
+
+
+class _Judge(FakeDescriber):
+    """A describer that can also compare creatures; `same` is its fixed answer."""
+
+    def __init__(self, same):
+        super().__init__(("octopus",))
+        self.same, self.compared = same, 0
+
+    def same_creature(self, a, b):
+        self.compared += 1
+        return self.same
+
+
+def test_the_ai_cuts_a_track_that_slid_onto_another_creature(tmp_path, sample_video):
+    """After tracking, the AI compares crops along the track with the first one and cuts it where it left the creature.
+    How: A describer that always says 'different creature'. Expects a cut_after at the first frame (nothing trustworthy), a 'checking' stage before it, and several comparisons.
+    With 'same' the track is untouched, and with a describer that cannot compare (None) nothing is cut either.
+    """
+    for same, cut in ((False, True), (True, False), (None, False)):
+        j = _Judge(same)
+        with make_client(tmp_path, FakeTracker(), max_seconds=3.0, describer=j) as c:
+            v = upload_and_wait(c, sample_video)
+            ev = [json.loads(l) for l in c.post(f"/api/videos/{v['id']}/assist/track", json={"frame": 0, "x": 100, "y": 80}).text.splitlines() if l.strip()]
+            cuts = [e for e in ev if "cut_after" in e]
+            assert bool(cuts) == cut and j.compared >= 1
+            if cut:
+                assert cuts[0]["cut_after"] == 0 and any(e.get("stage") == "checking" for e in ev)
+                assert ev.index(cuts[0]) > max(i for i, e in enumerate(ev) if "frame" in e)       # after the boxes it trims

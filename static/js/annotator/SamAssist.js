@@ -41,12 +41,17 @@ export class SamAssist extends Emitter {
     this.#abort = new AbortController(); this.pending = { frame, x: p.x, y: p.y };
     this.emit("state", { phase: "waiting" });
     const total = Math.round(this.maxSeconds * this.fps) + 1;
-    let track = null, count = 0, opened = false, label = null, trackLabel = null;
+    let track = null, count = 0, opened = false, label = null, trackLabel = null, cutNote = "";
     try {
       for await (const d of this.api.assistTrack(this.videoId, { frame, x: p.x, y: p.y, prompt: opts.prompt ?? (this.getPrompt() || null) }, this.#abort.signal)) {
         if (d.error) throw new Error(d.error);
         if (d.ping) continue;
         if (d.stage) { this.emit("state", { phase: "waiting", stage: d.stage, pct: d.pct, detail: d.detail, prompt: this.lastPrompt, described: this.described }); continue; }
+        if (d.cut_after !== undefined) {                                   // the AI saw the track slide onto another creature
+          if (track !== null) { this.store.trimTrack(track, d.cut_after); count = this.store.boxes.filter(b => b.track === track).length; }
+          cutNote = ` — stopped where it ${d.reason || "left the creature"}`;
+          continue;
+        }
         if (d.restart) {                                                    // a longer track was found with another name: replace the short one
           if (track !== null) this.store.discardTrack(track);
           count = 0;
@@ -62,7 +67,7 @@ export class SamAssist extends Emitter {
         this.store.appendAuto(track, trackLabel ??= (await label) ?? this.labels.active, [d]);
         this.emit("state", { phase: "tracking", count: ++count, total, seconds: count / this.fps, totalSeconds: total / this.fps, prompt: this.lastPrompt, described: this.described });
       }
-      this.emit("state", { phase: "idle", message: `${fmtSpan(count / this.fps)} tracked${this.lastPrompt ? ` (“${this.lastPrompt}”)` : ""}` });
+      this.emit("state", { phase: "idle", message: `${fmtSpan(count / this.fps)} tracked${this.lastPrompt ? ` (“${this.lastPrompt}”)` : ""}${cutNote}` });
     } catch (e) {
       if (e.name === "AbortError") this.emit("state", { phase: "idle", message: count ? `Stopped after ${fmtSpan(count / this.fps)}` : "" });
       else this.emit("state", { phase: "error", message: e instanceof TypeError ? "Lost the connection to FishLabel (is the server still running?). Try clicking again." : e.message });

@@ -89,6 +89,12 @@ export class AnnotationStore extends Emitter {
   beginAuto() { if (this.readOnly) return null; this.history.record(this.boxes); return this.nextTrack++; }
   /** Drops every box of an assisted track that is still being built (no undo step: it is part of the same click). */
   discardTrack(track) { this.boxes = this.boxes.filter(b => b.track !== track); this.#commit(); }
+  /** The AI found the track left the creature: drop its boxes after `frame` (part of the same click, no undo step of its own). */
+  trimTrack(track, frame) {
+    this.boxes = this.boxes.filter(b => b.track !== track || b.frame <= frame);
+    const last = this.boxes.filter(b => b.track === track).sort((a, b) => b.frame - a.frame)[0]; if (last) last.end = true;
+    this.#commit();
+  }
   appendAuto(track, label, items) {
     for (const d of items) {
       const b = { id: this.nextId++, frame: d.frame, track, label, x: d.x, y: d.y, w: d.w, h: d.h, auto: true };

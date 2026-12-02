@@ -101,6 +101,19 @@ class FfmpegVideoProcessor(VideoProcessor):
             raise RuntimeError("could not extract preview frame")
         return p.stdout
 
+    def extract_crop_jpeg(self, video: Path, time_s: float, box, margin: float = 0.25, max_side: int = 384) -> bytes:
+        x, y, w, h = box
+        info = self._probe(video, "width,height"); W, H = int(info["width"]), int(info["height"])
+        mx, my = w * margin, h * margin
+        x0, y0 = max(0, int(x - mx)), max(0, int(y - my))
+        cw, ch = max(8, min(W - x0, int(w + 2 * mx))), max(8, min(H - y0, int(h + 2 * my)))
+        vf = f"crop={cw}:{ch}:{x0}:{y0},scale={max_side}:{max_side}:force_original_aspect_ratio=decrease:force_divisible_by=2"
+        p = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{time_s:.4f}", "-i", str(video), "-frames:v", "1", "-vf", vf,
+                            "-q:v", "3", "-f", "image2pipe", "-vcodec", "mjpeg", "-"], capture_output=True)
+        if not p.stdout:
+            raise RuntimeError("could not extract crop")
+        return p.stdout
+
     def extract_frame_jpeg(self, video: Path, time_s: float) -> bytes:
         p = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{time_s:.4f}", "-i", str(video), "-frames:v", "1",
                             "-q:v", "2", "-f", "image2pipe", "-vcodec", "mjpeg", "-"], capture_output=True)

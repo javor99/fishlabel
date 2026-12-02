@@ -222,14 +222,14 @@ def _merge_duplicates(dets: list[dict], threshold: float = 0.6) -> list[dict]:
     return kept
 
 
-def _plausible_step(prev: dict, cur: dict, max_area_ratio: float = 2.5) -> bool:
+def _plausible_step(prev: dict, cur: dict, max_area_ratio: float = 4.0) -> bool:
     """One frame later the same animal has about the same size. A box that suddenly grows or shrinks a lot means SAM's mask
     latched onto the background or another animal (the box 'mutates'), so it is not trusted."""
     a, b = max(prev["w"] * prev["h"], 1.0), max(cur["w"] * cur["h"], 1.0)
     return 1 / max_area_ratio <= b / a <= max_area_ratio
 
 
-def _reacquire(outputs, last: dict, width: int, height: int, skip: int | None = None, max_jump: float = 1.5):
+def _reacquire(outputs, last: dict, width: int, height: int, skip: int | None = None, max_jump: float = 0.8):
     """Among every object SAM sees on this frame, the one to continue the track with: close to the previous box (within
     `max_jump` box sizes), about the same size, and, between equals, the SMALLER one (a flock merges fish into big boxes).
     Returns (obj_id, box dict) or None."""
@@ -243,7 +243,7 @@ def _reacquire(outputs, last: dict, width: int, height: int, skip: int | None = 
         if int(oid) == skip:
             continue
         d = decode_object(outputs, int(oid), width, height)
-        if not d or not _plausible_step(last, d):
+        if not d or not _plausible_step(last, d, 1.6):           # a replacement must be about the same size
             continue
         dist = ((d["x"] + d["w"] / 2 - cx) ** 2 + (d["y"] + d["h"] / 2 - cy) ** 2) ** 0.5 / ref
         if dist > max_jump:

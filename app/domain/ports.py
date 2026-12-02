@@ -77,6 +77,11 @@ class VideoProcessor(ABC):
                              max_side: int = 1024) -> bytes:
         """Downscaled frame; `mark` = (x, y) in source pixels gets a visible square drawn on it."""
 
+    def extract_crop_jpeg(self, video: Path, time_s: float, box: tuple[float, float, float, float], margin: float = 0.25,
+                          max_side: int = 384) -> bytes:
+        """The part of a frame inside `box` (x, y, w, h in source pixels, plus `margin`), downscaled."""
+        raise NotImplementedError
+
 
 class Exporter(ABC):
     """Strategy: one export format. Register new ones without touching ExportService (OCP)."""
@@ -114,6 +119,10 @@ class ObjectDescriber(ABC):
     def describe(self, image_jpeg: bytes, x: float, y: float, width: int, height: int) -> Description:
         """image has the click marked; x,y,width,height are in source pixels.
         Returns 1-3 short names (most specific first) and, if the model can, a tight box around the object."""
+
+    def same_creature(self, crop_a: bytes, crop_b: bytes) -> bool | None:
+        """Is the creature in crop_b the SAME individual as in crop_a? None = cannot tell (not supported / failed)."""
+        return None
 
 
 class ActivityRepository(ABC):

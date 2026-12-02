@@ -12,12 +12,24 @@ from ..domain.ports import ObjectDescriber
 
 INSTRUCTION = (
     "This is a frame from a video (often underwater, but it can be anything). The user clicked the object marked "
-    "by the red square, at x={px:.0f}%, y={py:.0f}% of the image. Identify that single object. "
-    "Reply with ONLY compact JSON: {{\"names\": [...], \"box\": [x, y, w, h]}}. "
+    "by the red square, at x={px:.0f}%, y={py:.0f}% of the image. Identify that single physical object (an animal, plant, "
+    "rock, equipment...). IGNORE on-screen text, timestamps, camera labels, watermarks and overlays: they are never the "
+    "answer; if the click is on one, pick the physical object right next to it. Look at ALL the other creatures in the "
+    "frame too: the answer must be the one at the click, and its names must tell it apart from the others (an octopus among "
+    "fish is \"octopus\", not \"fish\"). "
+    "Reply with ONLY compact JSON: {{\"names\": [...], \"box\": [x, y, w, h], \"others\": [...]}}. "
     "\"names\": up to 3 lowercase names, most specific first, then simpler or broader wording an open-vocabulary "
     "detector may recognise better (e.g. [\"orange clownfish\", \"clownfish\", \"fish\"]; for a camouflaged animal "
     "also include a plain word like \"crab\"). \"box\": a tight box around the WHOLE object (not around the red "
-    "square), as fractions 0-1 of the image width/height: x,y = top-left corner, w,h = size."
+    "square), as fractions 0-1 of the image width/height: x,y = top-left corner, w,h = size. "
+    "\"others\": up to 4 lowercase names of OTHER kinds of creature or object visible nearby (may be empty)."
+)
+
+SAME_INSTRUCTION = (
+    "Image 1 is a tight crop of one specific creature that is being tracked through a video. Image 2 is a crop from a later "
+    "moment of the tracking. Is image 2 the SAME kind of creature as image 1 (same species and body shape, e.g. an octopus is "
+    "not a fish)? The pose, size and lighting may differ; be lenient about those, strict about the kind of animal. "
+    "Reply with ONLY compact JSON: {\"same\": true} or {\"same\": false}."
 )
 
 
@@ -84,6 +96,23 @@ class OpenAIObjectDescriber(ObjectDescriber):
 
     def status(self) -> dict:
         return {"enabled": True, "model": self.model}
+
+    def same_creature(self, crop_a: bytes, crop_b: bytes) -> bool | None:
+        img = lambda b: {"type": "input_image", "image_url": "data:image/jpeg;base64," + base64.b64encode(b).decode()}  # noqa: E731
+        body = {"model": self.model, "max_output_tokens": 600, "input": [{"role": "user", "content": [
+            {"type": "input_text", "text": SAME_INSTRUCTION}, img(crop_a), img(crop_b)]}]}
+        try:
+            with self._client() as c:
+                r = c.post("/v1/responses", json=body)
+            if r.status_code != 200:
+                return None
+            text = "\n".join(c.get("text", "") for o in r.json().get("output", []) if o.get("type") == "message"
+                             for c in o.get("content", []) if c.get("type") == "output_text")
+            m = re.search(r"\{.*\}", text, re.S)
+            same = json.loads(m.group(0)).get("same") if m else None
+            return same if isinstance(same, bool) else None
+        except (httpx.HTTPError, ValueError, AttributeError, TypeError):
+            return None
 
     def describe(self, image_jpeg: bytes, x: float, y: float, width: int, height: int) -> Description:
         body = {"model": self.model, "max_output_tokens": 300, "input": [{"role": "user", "content": [
