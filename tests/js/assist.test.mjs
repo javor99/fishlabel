@@ -132,3 +132,11 @@ test("an existing species is reused and nothing new is created", async () => {
   await a.init(); await a.requestAt(3, { x: 3, y: 3 });
   assert.deepEqual([...new Set(store.boxes.map(b => b.label))], ["Fish (unidentified)"]); assert.equal(saved.length, 0);
 });
+
+// What: A generic name ("fish") must not hide the AI's specific one ("wrasse").
+// How: AI returns ["wrasse","fish"] with "Fish (unidentified)" in the list; expects a new "Wrasse" species, not the generic one.
+test("a specific AI name wins over the generic 'fish'", async () => {
+  const saved = [], { store, cat, a } = setupLabels(["wrasse", "fish"], [{ name: "Shark", color: "#f00" }, { name: "Fish (unidentified)", color: "#ff0" }], l => saved.push(l));
+  await a.init(); await a.requestAt(3, { x: 3, y: 3 });
+  assert.deepEqual([...new Set(store.boxes.map(b => b.label))], ["Wrasse"]); assert.ok(cat.has("Wrasse"));
+});

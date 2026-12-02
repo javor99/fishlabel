@@ -6,6 +6,8 @@ import { fmtSpan } from "../ui/format.js";
  * Events: "state" -> { phase: "idle"|"waiting"|"tracking"|"error", count, total, message }.
  * The first streamed box appears immediately; the rest of the track fills in as frames arrive.
  */
+const GENERIC = new Set(["fish", "fishes", "sea creature", "creature", "animal", "marine animal", "marine life", "object"]);
+
 export class SamAssist extends Emitter {
   lastPrompt = ""; described = false;
   available = false; enabled = false; maxSeconds = 10; info = null;
@@ -64,9 +66,12 @@ export class SamAssist extends Emitter {
   /** The track is labelled with what the AI (or you) named it: an existing species if one matches, otherwise a new one. */
   async #labelFor(names) {
     if (!names.length) return this.labels.active;
-    const existing = this.labels.match(names);
+    // A generic name ("fish") must not swallow a specific one ("wrasse"): match specific names first, and if the AI gave
+    // one that is not in the list yet, make a new species for it instead of falling back to "Fish (unidentified)".
+    const specific = names.filter(n => !GENERIC.has(n.trim().toLowerCase()));
+    const existing = this.labels.match(specific.length ? specific : names);
     if (existing) return existing;
-    const mk = this.labels.suggest(names);
+    const mk = this.labels.suggest(specific.length ? specific : names);
     try {
       const saved = await this.api.saveLabels([...this.labels.labels.map(({ name, color }) => ({ name, color })), mk]);
       this.labels.replace(saved);
